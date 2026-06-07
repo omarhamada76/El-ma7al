@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { useParams, Link } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useParams, Link, useNavigate } from 'react-router-dom'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft,
   ArrowRight,
@@ -10,8 +10,9 @@ import {
   Warehouse,
   FileText,
   Share2,
+  Trash2,
 } from 'lucide-react'
-import { getPayment } from '@/api/payments'
+import { getPayment, cancelPayment } from '@/api/payments'
 import { getClient } from '@/api/clients'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import {
@@ -21,6 +22,9 @@ import {
   normalizeWhatsAppPhone,
 } from '@/lib/invoicePdf'
 import FeedbackBanner from '@/components/FeedbackBanner'
+import ConfirmDialog from '@/components/ConfirmDialog'
+import { useAuthStore } from '@/stores/auth'
+import { canViewFinancials } from '@/lib/roles'
 
 function num(v: unknown): number | undefined {
   if (v == null) return undefined
@@ -30,8 +34,15 @@ function num(v: unknown): number | undefined {
 
 export default function PaymentDetail() {
   const { id } = useParams<{ id: string }>()
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const role = useAuthStore((s) => s.user?.role)
+  const canCancel = canViewFinancials(role)
+
   const [sharing, setSharing] = useState(false)
   const [shareError, setShareError] = useState('')
+  const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false)
+  const [cancelError, setCancelError] = useState('')
 
   const { data: payment, isLoading, isError, error } = useQuery({
     queryKey: ['payment', id],
@@ -43,6 +54,28 @@ export default function PaymentDetail() {
     queryKey: ['client', payment?.client_id],
     queryFn: () => getClient(String(payment!.client_id)),
     enabled: !!payment?.client_id,
+  })
+
+  const cancelMutation = useMutation({
+    mutationFn: () => cancelPayment(id!),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['payments'] })
+      queryClient.invalidateQueries({ queryKey: ['safe'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+      queryClient.invalidateQueries({ queryKey: ['reports'] })
+      if (payment?.client_id) {
+        queryClient.invalidateQueries({ queryKey: ['client', String(payment.client_id)] })
+      }
+      if (payment?.barn_id) {
+        queryClient.invalidateQueries({ queryKey: ['barn', String(payment.barn_id)] })
+      }
+      queryClient.invalidateQueries({ queryKey: ['clients'] })
+
+      navigate(payment?.payment_method === 'discount' ? '/discounts' : '/payments')
+    },
+    onError: (e) => {
+      setCancelError(e instanceof Error ? e.message : 'تعذر إلغاء السداد')
+    },
   })
 
   if (!id) return null
@@ -99,6 +132,26 @@ export default function PaymentDetail() {
       {shareError ? (
         <FeedbackBanner type="error" message={shareError} fixed />
       ) : null}
+      {cancelError ? (
+        <FeedbackBanner type="error" message={cancelError} fixed />
+      ) : null}
+
+      <ConfirmDialog
+        open={cancelConfirmOpen}
+        title={payment.payment_method === 'discount' ? 'إلغاء الخصم' : 'إلغاء السداد'}
+        message={payment.payment_method === 'discount'
+          ? 'إلغاء هذا الخصم سيُعيده إلى مديونية العميل ويُلغي السداد المرتبط به. هل أنت متأكد من إلغاء هذا الخصم؟ لا يمكن التراجع عن هذا الإجراء.'
+          : 'إلغاء هذا السداد سيُعيده إلى مديونية العميل ويُلغي الحركة المالية المرتبطة به في الخزنة أو المحفظة الرقمية. هل أنت متأكد من إلغاء هذا السداد؟ لا يمكن التراجع عن هذا الإجراء.'}
+        confirmLabel="تأكيد الإلغاء"
+        variant="danger"
+        loading={cancelMutation.isPending}
+        onConfirm={() => {
+          setCancelConfirmOpen(false)
+          cancelMutation.mutate()
+        }}
+        onCancel={() => setCancelConfirmOpen(false)}
+      />
+
       <div>
         <Link
           to={payment.payment_method === 'discount' ? '/discounts' : '/payments'}
@@ -116,18 +169,38 @@ export default function PaymentDetail() {
               #{payment.id}
             </span>
           </div>
-          <button
-            type="button"
-            title="يُحمَّل PDF ثم يُفتح واتساب — أرفق الملف بزر 📎 على الكمبيوتر"
-            onClick={() => void handleShareWhatsApp()}
-            disabled={sharing}
-            className="inline-flex items-center gap-2 rounded-lg border border-primary-200 bg-primary-50 px-3 py-2 text-sm font-medium text-primary-800 hover:bg-primary-100 dark:border-primary-800 dark:bg-primary-950/40 dark:text-primary-200 dark:hover:bg-primary-900/50 disabled:opacity-50"
-          >
-            <Share2 className="w-4 h-4" />
-            {sharing ? 'جاري التجهيز…' : 'مشاركة PDF عبر واتساب'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {canCancel && payment.invoice_id == null && (
+              <button
+                type="button"
+                onClick={() => setCancelConfirmOpen(true)}
+                disabled={cancelMutation.isPending}
+                className="inline-flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-800 hover:bg-red-100 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200 dark:hover:bg-red-900/40 disabled:opacity-50"
+              >
+                <Trash2 className="w-4 h-4" />
+                {cancelMutation.isPending ? 'جاري الإلغاء…' : (payment.payment_method === 'discount' ? 'إلغاء الخصم' : 'إلغاء السداد')}
+              </button>
+            )}
+            <button
+              type="button"
+              title="يُحمَّل PDF ثم يُفتح واتساب — أرفق الملف بزر 📎 على الكمبيوتر"
+              onClick={() => void handleShareWhatsApp()}
+              disabled={sharing}
+              className="inline-flex items-center gap-2 rounded-lg border border-primary-200 bg-primary-50 px-3 py-2 text-sm font-medium text-primary-800 hover:bg-primary-100 dark:border-primary-800 dark:bg-primary-950/40 dark:text-primary-200 dark:hover:bg-primary-900/50 disabled:opacity-50"
+            >
+              <Share2 className="w-4 h-4" />
+              {sharing ? 'جاري التجهيز…' : 'مشاركة PDF عبر واتساب'}
+            </button>
+          </div>
         </div>
       </div>
+
+      {payment.invoice_id != null && (
+        <FeedbackBanner
+          type="info"
+          message="هذا السداد مرتبط بفاتورة مباشرة. لتعديل أو إلغاء هذا السداد، يرجى الانتقال إلى الفاتورة المرتبطة وتعديلها أو إلغائها."
+        />
+      )}
 
       {/* مبلغ السداد والتاريخ وطريقة السداد */}
       <section className="rounded-2xl border border-gray-200 dark:border-gray-700 bg-gradient-to-br from-white to-gray-50/80 dark:from-gray-800 dark:to-gray-900/50 shadow-sm overflow-hidden">

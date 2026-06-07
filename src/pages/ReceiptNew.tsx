@@ -237,30 +237,38 @@ export default function ReceiptNew() {
   }
   const totalDebt = items.reduce((a, i) => a + i.total_price, 0)
 
-  const addLineFromInventory = (product: Product, quantity: number, expiryDate: string, kg_per_bag?: number) => {
-    const q = Number(quantity)
-    if (!Number.isFinite(q) || q <= 0) return
+  const addLinesFromInventory = (
+    newItems: Array<{ product: Product; quantity: number; expiryDate: string; kg_per_bag?: number }>
+  ) => {
     const firstWh = sortedWarehouses[0]
-    const dist: Record<number, number> = {}
-    sortedWarehouses.forEach((w) => {
-      dist[w.id] = w.id === firstWh?.id ? q : 0
-    })
-    const newRow: ReceiptRow = {
-      product_id: product.id,
-      product_name: product.name,
-      image_url: product.image_url,
-      quantity: q,
-      unit_price: product.purchase_price,
-      selling_price:
-        product.selling_price != null && product.selling_price > 0 ? product.selling_price : undefined,
-      total_price: 0,
-      expiry_date: expiryDate,
-      unit_type: product.unit_type,
-      kg_per_bag: kg_per_bag,
-      distribution: dist,
+    const newRows: ReceiptRow[] = []
+    for (const item of newItems) {
+      const q = Number(item.quantity)
+      if (!Number.isFinite(q) || q <= 0) continue
+      const dist: Record<number, number> = {}
+      sortedWarehouses.forEach((w) => {
+        dist[w.id] = w.id === firstWh?.id ? q : 0
+      })
+      const newRow: ReceiptRow = {
+        product_id: item.product.id,
+        product_name: item.product.name,
+        image_url: item.product.image_url,
+        quantity: q,
+        unit_price: item.product.purchase_price,
+        selling_price:
+          item.product.selling_price != null && item.product.selling_price > 0 ? item.product.selling_price : undefined,
+        total_price: 0,
+        expiry_date: item.expiryDate,
+        unit_type: item.product.unit_type,
+        kg_per_bag: item.kg_per_bag,
+        distribution: dist,
+      }
+      newRow.total_price = receiptLineTotal(newRow)
+      newRows.push(newRow)
     }
-    newRow.total_price = receiptLineTotal(newRow)
-    setItems((prev) => [...prev, newRow])
+    if (newRows.length > 0) {
+      setItems((prev) => [...prev, ...newRows])
+    }
   }
 
   const setProduct = (index: number, product: Product) => {
@@ -487,7 +495,7 @@ export default function ReceiptNew() {
             onClose={() => setAddLineOpen(false)}
             products={products}
             firstWarehouseId={sortedWarehouses[0]?.id}
-            onAdd={addLineFromInventory}
+            onAdd={addLinesFromInventory}
           />
           <AddProductModal
             open={addProductOpen}

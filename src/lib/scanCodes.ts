@@ -1,7 +1,7 @@
 const SCAN_SEP = '||'
 
 export type ParsedScan =
-  | { kind: 'batch'; batchId: number; rawToken?: string; isExplicit?: boolean }
+  | { kind: 'batch'; batchId: number; rawToken?: string; isExplicit?: boolean; code?: string; expiryDate?: string | null }
   | { kind: 'bag'; bagInstanceId: number; rawToken?: string; isExplicit?: boolean }
   | {
       kind: 'product'
@@ -63,10 +63,83 @@ export function isExpiryWithinDays(expiryDate: string | null | undefined, days: 
   return diffDays >= 0 && diffDays <= days
 }
 
+interface ExtractedCompound {
+  code: string
+  expiryDate: string | null
+}
+
+/** Extract code and expiration date from compound printed label values. */
+export function extractCompoundBarcode(s: string): ExtractedCompound | null {
+  // 1. Check for MM-YYYY or MM/YYYY (e.g. "12-2026", "12/2026")
+  const mmyyyy = /^B?(\d{1,8})[-\s_]+(\d{1,2})[-\s_/]+(\d{4})$/i.exec(s)
+  if (mmyyyy) {
+    const code = mmyyyy[1]
+    const month = parseInt(mmyyyy[2], 10)
+    const year = parseInt(mmyyyy[3], 10)
+    if (month >= 1 && month <= 12) {
+      const lastDay = new Date(year, month, 0).getDate()
+      const expiryDate = `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`
+      return { code, expiryDate }
+    }
+  }
+
+  // 2. Check for YYYY-MM-DD or YYYY/MM/DD (e.g. "2026-12-31")
+  const yyyymmdd = /^B?(\d{1,8})[-\s_]+(\d{4})[-\s_/]+(\d{1,2})[-\s_/]+(\d{1,2})$/i.exec(s)
+  if (yyyymmdd) {
+    const code = yyyymmdd[1]
+    const year = yyyymmdd[2]
+    const month = String(parseInt(yyyymmdd[3], 10)).padStart(2, '0')
+    const day = String(parseInt(yyyymmdd[4], 10)).padStart(2, '0')
+    return { code, expiryDate: `${year}-${month}-${day}` }
+  }
+
+  // 3. Check for MM-YY or MM/YY (e.g. "12-26")
+  const mmyy = /^B?(\d{1,8})[-\s_]+(\d{1,2})[-\s_/]+(\d{2})$/i.exec(s)
+  if (mmyy) {
+    const code = mmyy[1]
+    const month = parseInt(mmyy[2], 10)
+    const yy = parseInt(mmyy[3], 10)
+    if (month >= 1 && month <= 12) {
+      const year = 2000 + yy
+      const lastDay = new Date(year, month, 0).getDate()
+      const expiryDate = `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`
+      return { code, expiryDate }
+    }
+  }
+
+  return null
+}
+
 export function parseScannedBarcode(raw: string): ParsedScan {
   const s = stripInvisible((raw || '').trim())
   if (!s) {
     return { kind: 'product', code: '', unitPrice: null, productName: null, batchId: null, expiryDate: null, rawToken: s }
+  }
+
+  // Check for compound code + expiry date first
+  const compound = extractCompoundBarcode(s)
+  if (compound) {
+    const isBatchLike = s.toUpperCase().startsWith('B') || /^\d{1,8}/.test(compound.code)
+    if (isBatchLike) {
+      return {
+        kind: 'batch',
+        batchId: parseInt(compound.code, 10),
+        code: compound.code,
+        expiryDate: compound.expiryDate,
+        rawToken: s,
+        isExplicit: s.toUpperCase().startsWith('B'),
+      }
+    } else {
+      return {
+        kind: 'product',
+        code: compound.code,
+        unitPrice: null,
+        productName: null,
+        batchId: null,
+        expiryDate: compound.expiryDate,
+        rawToken: s,
+      }
+    }
   }
 
   const batchM = /^B(\d+)$/i.exec(s)

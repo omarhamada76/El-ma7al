@@ -45,3 +45,7 @@ export async function createClientPayment(
 ): Promise<Payment> {
   return api.post(`/clients/${clientId}/payments`, body)
 }
+
+export async function cancelPayment(id: string): Promise<void> {
+  return api.delete(`/payments/${id}`)
+}

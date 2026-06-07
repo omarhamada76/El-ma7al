@@ -46,4 +46,36 @@ describe('Edge-case parsing behavior', () => {
     expect(isExpiryWithinDays(near.toISOString().slice(0, 10), 30)).toBe(true)
     expect(isExpiryWithinDays(far.toISOString().slice(0, 10), 30)).toBe(false)
   })
+
+  it('parseScannedBarcode reads compound batch/product + expiry date barcodes', () => {
+    // MM-YYYY format
+    expect(parseScannedBarcode('0835 12-2026')).toEqual({
+      kind: 'batch',
+      batchId: 835,
+      code: '0835',
+      expiryDate: '2026-12-31',
+      rawToken: '0835 12-2026',
+      isExplicit: false,
+    })
+
+    // YYYY-MM-DD format
+    expect(parseScannedBarcode('0635 2028-03-31')).toEqual({
+      kind: 'batch',
+      batchId: 635,
+      code: '0635',
+      expiryDate: '2028-03-31',
+      rawToken: '0635 2028-03-31',
+      isExplicit: false,
+    })
+
+    // MM-YY format
+    expect(parseScannedBarcode('1014 05-27')).toEqual({
+      kind: 'batch',
+      batchId: 1014,
+      code: '1014',
+      expiryDate: '2027-05-31',
+      rawToken: '1014 05-27',
+      isExplicit: false,
+    })
+  })
 })

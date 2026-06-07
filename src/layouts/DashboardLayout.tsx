@@ -35,7 +35,7 @@ export default function DashboardLayout() {
         const parsed = parseScannedBarcode(logical)
         
         if (parsed.kind === 'batch') {
-          const token = `B${parsed.batchId}`
+          const token = logical.includes(' ') || logical.includes('-') ? logical : `B${parsed.batchId}`
           showToast('تم اكتشاف ملصق الدفعة — فتح شاشة الفاتورة', 'info', 3200)
           setInvoiceNewPendingBarcode(token)
           navigate(`/invoices/new?barcode=${encodeURIComponent(token)}`)

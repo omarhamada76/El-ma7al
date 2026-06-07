@@ -12,12 +12,22 @@ import bcrypt from 'bcryptjs'
 
 const { Pool } = pg
 
-const connectionString = process.env.DB_URL || process.env.SUPABASE_DB_URL
-if (!connectionString) {
+const rawConnectionString = process.env.DB_URL || process.env.SUPABASE_DB_URL
+if (!rawConnectionString) {
   throw new Error('DB_URL is required for PostgreSQL backend')
 }
 
-const pool = new Pool({ connectionString })
+// Switch from Session Mode (port 5432) to Transaction Mode (port 6543)
+// Session mode assigns one exclusive DB connection per client — easily exceeds the 15-connection limit.
+// Transaction mode shares connections across all clients, releasing them after each transaction.
+const connectionString = rawConnectionString.replace(':5432/', ':6543/')
+
+const pool = new Pool({
+  connectionString,
+  max: 2,
+  idleTimeoutMillis: 5000,
+  connectionTimeoutMillis: 5000,
+})
 export const dbPath = 'postgresql'
 
 function nowIso() {
@@ -1642,6 +1652,52 @@ export async function createPayment(data) {
   return r.rows[0]
 }
 
+export async function cancelPayment(id) {
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    const paymentRes = await client.query('SELECT * FROM payments WHERE id = $1', [id])
+    const payment = paymentRes.rows[0]
+    if (!payment) {
+      const err = new Error('الدفعة غير موجودة')
+      err.code = 'NOT_FOUND'
+      throw err
+    }
+
+    if (payment.invoice_id) {
+      throw new Error('لا يمكن إلغاء دفعة مرتبطة بفاتورة مباشرة. يجب إلغاء أو تعديل الفاتورة نفسها.')
+    }
+
+    if (payment.billing_cycle_id) {
+      const cycleRes = await client.query('SELECT ended_at FROM client_billing_cycles WHERE id = $1', [payment.billing_cycle_id])
+      if (cycleRes.rows[0]?.ended_at) {
+        throw new Error('لا يمكن إلغاء دفعة في دورة محاسبية مغلقة للعميل')
+      }
+    }
+
+    if (payment.barn_billing_cycle_id) {
+      const barnCycleRes = await client.query('SELECT ended_at FROM barn_billing_cycles WHERE id = $1', [payment.barn_billing_cycle_id])
+      if (barnCycleRes.rows[0]?.ended_at) {
+        throw new Error('لا يمكن إلغاء دفعة في دورة محاسبية مغلقة للعنبر')
+      }
+    }
+
+    // Reverse any safe or wallet routing
+    await reverseRoutedPaymentWithClient(client, payment, null)
+
+    // Delete the payment record
+    await client.query('DELETE FROM payments WHERE id = $1', [id])
+
+    await client.query('COMMIT')
+    return true
+  } catch (e) {
+    await client.query('ROLLBACK')
+    throw e
+  } finally {
+    client.release()
+  }
+}
+
 export async function getSafeTransactions(limit = 50) {
   const r = await pool.query('SELECT * FROM safe_transactions ORDER BY id DESC LIMIT $1', [
     Math.min(Number(limit) || 50, 100),
@@ -1946,7 +2002,7 @@ export async function getDashboardStats(opts = {}) {
   const rangeActive = from && to
   const salesWhere = rangeActive
     ? `WHERE COALESCE(invoice_lifecycle,'active') != 'cancelled'
-         AND created_at::date >= $1::date AND created_at::date <= $2::date`
+         AND (created_at AT TIME ZONE 'Africa/Cairo')::date >= $1::date AND (created_at AT TIME ZONE 'Africa/Cairo')::date <= $2::date`
     : `WHERE COALESCE(invoice_lifecycle,'active') != 'cancelled'`
   const salesParams = rangeActive ? [from, to] : []
   const totalSales = Number(
@@ -2264,7 +2320,7 @@ export async function getAccountStatementClient(clientId, from, to) {
       SELECT total_amount
       FROM invoices
       WHERE client_id = $1
-        AND ($2::date IS NULL OR created_at::date < $2::date)
+        AND ($2::date IS NULL OR (created_at AT TIME ZONE 'Africa/Cairo')::date < $2::date)
         AND COALESCE(invoice_lifecycle,'active') != 'cancelled'
     `,
     [clientId, fromD]
@@ -2289,8 +2345,8 @@ export async function getAccountStatementClient(clientId, from, to) {
       FROM invoices i
       LEFT JOIN barns b ON b.id = i.barn_id
       WHERE i.client_id = $1
-        AND ($2::date IS NULL OR i.created_at::date >= $2::date)
-        AND ($3::date IS NULL OR i.created_at::date <= $3::date)
+        AND ($2::date IS NULL OR (i.created_at AT TIME ZONE 'Africa/Cairo')::date >= $2::date)
+        AND ($3::date IS NULL OR (i.created_at AT TIME ZONE 'Africa/Cairo')::date <= $3::date)
         AND COALESCE(i.invoice_lifecycle,'active') != 'cancelled'
     `,
     [clientId, fromD, toD]
@@ -2322,7 +2378,7 @@ export async function getAccountStatementBarn(barnId, from, to) {
       SELECT total_amount
       FROM invoices
       WHERE barn_id = $1
-        AND ($2::date IS NULL OR created_at::date < $2::date)
+        AND ($2::date IS NULL OR (created_at AT TIME ZONE 'Africa/Cairo')::date < $2::date)
         AND COALESCE(invoice_lifecycle,'active') != 'cancelled'
     `,
     [barnId, fromD]
@@ -2346,8 +2402,8 @@ export async function getAccountStatementBarn(barnId, from, to) {
       FROM invoices i
       LEFT JOIN barns b ON b.id = i.barn_id
       WHERE i.barn_id = $1
-        AND ($2::date IS NULL OR i.created_at::date >= $2::date)
-        AND ($3::date IS NULL OR i.created_at::date <= $3::date)
+        AND ($2::date IS NULL OR (i.created_at AT TIME ZONE 'Africa/Cairo')::date >= $2::date)
+        AND ($3::date IS NULL OR (i.created_at AT TIME ZONE 'Africa/Cairo')::date <= $3::date)
         AND COALESCE(i.invoice_lifecycle,'active') != 'cancelled'
     `,
     [barnId, fromD, toD]
@@ -2607,8 +2663,8 @@ export async function getSalesByCategory(from, to) {
       JOIN invoices inv ON inv.id = ii.invoice_id
       LEFT JOIN products p ON p.id = ii.product_id
       WHERE COALESCE(inv.invoice_lifecycle,'active') != 'cancelled'
-        AND ($1::date IS NULL OR inv.created_at::date >= $1::date)
-        AND ($2::date IS NULL OR inv.created_at::date <= $2::date)
+        AND ($1::date IS NULL OR (inv.created_at AT TIME ZONE 'Africa/Cairo')::date >= $1::date)
+        AND ($2::date IS NULL OR (inv.created_at AT TIME ZONE 'Africa/Cairo')::date <= $2::date)
       GROUP BY COALESCE(p.category, 'غير محددة')
       ORDER BY total_sales DESC
     `,
@@ -2633,8 +2689,8 @@ export async function getTopProducts(from, to, limit = 10, warehouseId = null) {
       JOIN invoices inv ON inv.id = ii.invoice_id
       LEFT JOIN products p ON p.id = ii.product_id
       WHERE COALESCE(inv.invoice_lifecycle,'active') != 'cancelled'
-        AND ($1::date IS NULL OR inv.created_at::date >= $1::date)
-        AND ($2::date IS NULL OR inv.created_at::date <= $2::date)
+        AND ($1::date IS NULL OR (inv.created_at AT TIME ZONE 'Africa/Cairo')::date >= $1::date)
+        AND ($2::date IS NULL OR (inv.created_at AT TIME ZONE 'Africa/Cairo')::date <= $2::date)
         AND ($3::bigint IS NULL OR inv.warehouse_id = $3::bigint)
       GROUP BY COALESCE(ii.product_id, 0), COALESCE(p.name, ii.product_name)
       ORDER BY total_sales DESC
@@ -2655,15 +2711,15 @@ export async function getDailyInvoiceTotals(days = 30) {
         SELECT i + 1 FROM seq WHERE i < $1 - 1
       )
       SELECT
-        (CURRENT_DATE - (($1 - 1 - seq.i) * INTERVAL '1 day'))::date AS day,
+        ((NOW() AT TIME ZONE 'Africa/Cairo')::date - (($1 - 1 - seq.i) * INTERVAL '1 day'))::date AS day,
         COALESCE((
           SELECT SUM(total_amount) FROM invoices
-          WHERE created_at::date = (CURRENT_DATE - (($1 - 1 - seq.i) * INTERVAL '1 day'))::date
+          WHERE (created_at AT TIME ZONE 'Africa/Cairo')::date = ((NOW() AT TIME ZONE 'Africa/Cairo')::date - (($1 - 1 - seq.i) * INTERVAL '1 day'))::date
             AND COALESCE(invoice_lifecycle,'active') != 'cancelled'
         ),0) AS total_sales,
         COALESCE((
           SELECT COUNT(*) FROM invoices
-          WHERE created_at::date = (CURRENT_DATE - (($1 - 1 - seq.i) * INTERVAL '1 day'))::date
+          WHERE (created_at AT TIME ZONE 'Africa/Cairo')::date = ((NOW() AT TIME ZONE 'Africa/Cairo')::date - (($1 - 1 - seq.i) * INTERVAL '1 day'))::date
             AND COALESCE(invoice_lifecycle,'active') != 'cancelled'
         ),0)::int AS invoice_count
       FROM seq
@@ -2689,12 +2745,12 @@ export async function getDailyInvoiceTotalsForRange(fromIso, toIso) {
         days.d AS day,
         COALESCE((
           SELECT SUM(total_amount) FROM invoices
-          WHERE created_at::date = days.d
+          WHERE (created_at AT TIME ZONE 'Africa/Cairo')::date = days.d
             AND COALESCE(invoice_lifecycle,'active') != 'cancelled'
         ),0) AS total_sales,
         COALESCE((
           SELECT COUNT(*) FROM invoices
-          WHERE created_at::date = days.d
+          WHERE (created_at AT TIME ZONE 'Africa/Cairo')::date = days.d
             AND COALESCE(invoice_lifecycle,'active') != 'cancelled'
         ),0)::int AS invoice_count
       FROM days
@@ -2736,11 +2792,11 @@ export async function getInvoices(limitOrOpts = 50) {
     params.push(Number(opts.warehouse_id))
   }
   if (opts.from && /^\d{4}-\d{2}-\d{2}$/.test(String(opts.from).slice(0, 10))) {
-    sql += ` AND invoices.created_at::date >= $${i++}::date`
+    sql += ` AND (invoices.created_at AT TIME ZONE 'Africa/Cairo')::date >= $${i++}::date`
     params.push(String(opts.from).slice(0, 10))
   }
   if (opts.to && /^\d{4}-\d{2}-\d{2}$/.test(String(opts.to).slice(0, 10))) {
-    sql += ` AND invoices.created_at::date <= $${i++}::date`
+    sql += ` AND (invoices.created_at AT TIME ZONE 'Africa/Cairo')::date <= $${i++}::date`
     params.push(String(opts.to).slice(0, 10))
   }
   if (opts.client_id != null && Number.isFinite(Number(opts.client_id))) {

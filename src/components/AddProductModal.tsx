@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import Modal from './Modal'
 import ProductImageField from './ProductImageField'
+import { uploadProductImage } from '@/lib/supabase'
 import type { InitialBatchEntry } from '@/api/products'
 import InitialProductBatchesEditor, {
   type InitialBatchUiRow,
@@ -314,6 +315,17 @@ export default function AddProductModal({
     }
     setLoading(true)
     try {
+      let finalImageUrl = imageUrl
+      if (imageUrl && imageUrl.startsWith('data:image/')) {
+        try {
+          finalImageUrl = await uploadProductImage(imageUrl)
+        } catch (err) {
+          setError('حدث خطأ أثناء رفع الصورة للمخزن السحابي. يرجى المحاولة مرة أخرى.')
+          setLoading(false)
+          return
+        }
+      }
+
       await onSubmit({
         ...defaultForm,
         name: name.trim(),
@@ -337,7 +349,7 @@ export default function AddProductModal({
         unit_type,
         bag_weight_kg: bag_weight_kg === '' ? null : Number(bag_weight_kg),
         notes: notes.trim() || '',
-        image_url: imageUrl,
+        image_url: finalImageUrl,
         ...(!isEdit ? { initial_batches: initialBatchesPayload } : {}),
         ...(warehouseOptions.length > 0 && whId != null && Number.isInteger(whId) ? { warehouse_id: whId } : {}),
       })

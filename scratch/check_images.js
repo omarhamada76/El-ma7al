@@ -1,38 +1,35 @@
-import pg from 'pg'
-import dotenv from 'dotenv'
-dotenv.config()
+import pg from 'pg';
+import dotenv from 'dotenv';
 
-const pool = new pg.Pool({
-  connectionString: process.env.DB_URL
-})
+dotenv.config();
+
+const { Client } = pg;
+const connectionString = process.env.DB_URL || process.env.SUPABASE_DB_URL;
 
 async function run() {
-  const client = await pool.connect()
+  const client = new Client({ connectionString });
   try {
-    const res = await client.query(`
-      select 
-        count(*) as total_products,
-        count(case when image_url is not null and image_url != '' then 1 end) as products_with_images,
-        coalesce(sum(length(image_url)), 0) as total_image_bytes,
-        coalesce(avg(length(image_url)), 0) as avg_image_bytes
-      from products
-    `)
-    console.log('Database image statistics:', res.rows[0])
+    await client.connect();
+    console.log('Connected to database.');
 
-    const res2 = await client.query(`
-      select 
-        count(*) as total_stock_rows,
-        coalesce(sum(length(p.image_url)), 0) as total_stock_image_bytes
-      from product_warehouse_stock s
-      join products p on p.id = s.product_id
-      where s.quantity > 0
-    `)
-    console.log('Active stock image statistics:', res2.rows[0])
+    const base64Res = await client.query("SELECT COUNT(*) FROM products WHERE image_url LIKE 'data:image/%'");
+    console.log('Products with Base64 images:', base64Res.rows[0].count);
 
+    const storageRes = await client.query("SELECT COUNT(*) FROM products WHERE image_url LIKE 'https://%amndgixbjuncnahuqwcw.supabase.co/storage/%'");
+    console.log('Products with Storage URLs:', storageRes.rows[0].count);
+
+    const otherRes = await client.query("SELECT COUNT(*) FROM products WHERE image_url IS NOT NULL AND image_url NOT LIKE 'data:image/%' AND image_url NOT LIKE 'https://%amndgixbjuncnahuqwcw.supabase.co/storage/%'");
+    console.log('Products with other image URLs:', otherRes.rows[0].count);
+    
+    if (otherRes.rows[0].count > 0) {
+      const sample = await client.query("SELECT id, name, image_url FROM products WHERE image_url IS NOT NULL AND image_url NOT LIKE 'data:image/%' AND image_url NOT LIKE 'https://%amndgixbjuncnahuqwcw.supabase.co/storage/%' LIMIT 5");
+      console.log('Sample of other image URLs:');
+      console.table(sample.rows);
+    }
+  } catch (err) {
+    console.error('Error:', err);
   } finally {
-    client.release()
-    await pool.end()
+    await client.end();
   }
 }
-
-run()
+run();

@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Trash2 } from 'lucide-react'
 import Modal from './Modal'
 import ProductImageField from './ProductImageField'
+import { uploadProductImage } from '@/lib/supabase'
 import type { Product, ProductBatch } from '@/types/api'
 import { useAuthStore } from '@/stores/auth'
 import { canViewFinancials } from '@/lib/roles'
@@ -221,6 +222,17 @@ export default function EditProductModal({
     }
     setProductSaving(true)
     try {
+      let finalImageUrl = imageUrl
+      if (imageUrl && imageUrl.startsWith('data:image/')) {
+        try {
+          finalImageUrl = await uploadProductImage(imageUrl)
+        } catch (err) {
+          setProductError('حدث خطأ أثناء رفع الصورة للمخزن السحابي. يرجى المحاولة مرة أخرى.')
+          setProductSaving(false)
+          return
+        }
+      }
+
       await updateProduct(String(productId), {
         name: name.trim(),
         company: company.trim() || null,
@@ -236,7 +248,7 @@ export default function EditProductModal({
         bag_weight_kg: bag_weight_kg === '' ? null : Number(bag_weight_kg),
         purchase_price,
         selling_price,
-        image_url: imageUrl,
+        image_url: finalImageUrl,
       })
       if (seedBatches && seedBatches.length > 0) {
         await seedInitialBulkStockForProduct(productId, { initial_batches: seedBatches })

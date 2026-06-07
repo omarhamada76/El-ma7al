@@ -362,6 +362,23 @@ async function rpc(name: string, args: unknown[]) {
 function toYmd(v: string | Date) {
   const d = new Date(v)
   if (Number.isNaN(d.getTime())) return ''
+  try {
+    const formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Africa/Cairo',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    })
+    const parts = formatter.formatToParts(d)
+    const y = parts.find((p) => p.type === 'year')?.value
+    const m = parts.find((p) => p.type === 'month')?.value
+    const day = parts.find((p) => p.type === 'day')?.value
+    if (y && m && day) {
+      return `${y}-${m}-${day}`
+    }
+  } catch (err) {
+    console.error('Error formatting date in Africa/Cairo:', err)
+  }
   return d.toISOString().slice(0, 10)
 }
 
@@ -454,12 +471,12 @@ async function buildAccountStatement(params: {
   const wherePayments = [...wherePaymentsBase]
   if (from) {
     rangeArgs.push(from)
-    whereInvoices.push(`i.created_at::date >= $${rangeArgs.length}::date`)
+    whereInvoices.push(`(i.created_at AT TIME ZONE 'Africa/Cairo')::date >= $${rangeArgs.length}::date`)
     wherePayments.push(`p.payment_date::date >= $${rangeArgs.length}::date`)
   }
   if (to) {
     rangeArgs.push(to)
-    whereInvoices.push(`i.created_at::date <= $${rangeArgs.length}::date`)
+    whereInvoices.push(`(i.created_at AT TIME ZONE 'Africa/Cairo')::date <= $${rangeArgs.length}::date`)
     wherePayments.push(`p.payment_date::date <= $${rangeArgs.length}::date`)
   }
 
@@ -480,7 +497,7 @@ async function buildAccountStatement(params: {
     const openInv = await query(
       `select coalesce(sum(i.total_amount),0) as s
        from invoices i
-       where ${whereInvoicesBase.join(' and ')} and i.created_at::date < $${cutoffPos}::date`,
+       where ${whereInvoicesBase.join(' and ')} and (i.created_at AT TIME ZONE 'Africa/Cairo')::date < $${cutoffPos}::date`,
       openingArgs,
     )
     const openPayRows = await query(
@@ -657,12 +674,12 @@ async function buildSupplierAccountStatement(params: {
   
   if (from) {
     rangeArgs.push(from)
-    wherePurchases.push(`sp.created_at::date >= $${rangeArgs.length}::date`)
+    wherePurchases.push(`(sp.created_at AT TIME ZONE 'Africa/Cairo')::date >= $${rangeArgs.length}::date`)
     wherePayments.push(`p.payment_date::date >= $${rangeArgs.length}::date`)
   }
   if (to) {
     rangeArgs.push(to)
-    wherePurchases.push(`sp.created_at::date <= $${rangeArgs.length}::date`)
+    wherePurchases.push(`(sp.created_at AT TIME ZONE 'Africa/Cairo')::date <= $${rangeArgs.length}::date`)
     wherePayments.push(`p.payment_date::date <= $${rangeArgs.length}::date`)
   }
 
@@ -674,7 +691,7 @@ async function buildSupplierAccountStatement(params: {
     const openPurchases = await query(
       `select coalesce(sum(sp.total_amount),0) as s
        from supplier_purchases sp
-       where ${wherePurchasesBase.join(' and ')} and sp.created_at::date < $${cutoffPos}::date`,
+       where ${wherePurchasesBase.join(' and ')} and (sp.created_at AT TIME ZONE 'Africa/Cairo')::date < $${cutoffPos}::date`,
       openingArgs,
     )
     const openPayments = await query(
@@ -2695,11 +2712,11 @@ Deno.serve(async (req) => {
       }
       if (from) {
         args.push(from)
-        where.push(`invoices.created_at::date >= $${args.length}::date`)
+        where.push(`(invoices.created_at AT TIME ZONE 'Africa/Cairo')::date >= $${args.length}::date`)
       }
       if (to) {
         args.push(to)
-        where.push(`invoices.created_at::date <= $${args.length}::date`)
+        where.push(`(invoices.created_at AT TIME ZONE 'Africa/Cairo')::date <= $${args.length}::date`)
       }
       const whereSql = where.length ? `where ${where.join(' and ')}` : ''
       args.push(limit)
@@ -3098,7 +3115,7 @@ Deno.serve(async (req) => {
         /^\d{4}-\d{2}-\d{2}$/.test(fromD) &&
         /^\d{4}-\d{2}-\d{2}$/.test(toD)
       const dateFilter = rangeOk
-        ? ` and created_at::date >= $1::date and created_at::date <= $2::date`
+        ? ` and (created_at AT TIME ZONE 'Africa/Cairo')::date >= $1::date and (created_at AT TIME ZONE 'Africa/Cairo')::date <= $2::date`
         : ''
       const dateArgs = rangeOk ? [fromD, toD] : []
       const [salesInRange, invoiceTotalsGlobal, clientStats, stockStats, safeStats, supplierStats, inventoryStats] =
@@ -3238,11 +3255,11 @@ Deno.serve(async (req) => {
       let where = "where coalesce(i.invoice_lifecycle,'active') != 'cancelled'"
       if (from) {
         args.push(from)
-        where += ` and i.created_at::date >= $${args.length}::date`
+        where += ` and (i.created_at AT TIME ZONE 'Africa/Cairo')::date >= $${args.length}::date`
       }
       if (to) {
         args.push(to)
-        where += ` and i.created_at::date <= $${args.length}::date`
+        where += ` and (i.created_at AT TIME ZONE 'Africa/Cairo')::date <= $${args.length}::date`
       }
       const out = await query(
         `select coalesce(p.category,'غير مصنف') as category,
@@ -3268,11 +3285,11 @@ Deno.serve(async (req) => {
       let where = "where coalesce(i.invoice_lifecycle,'active') != 'cancelled'"
       if (from) {
         args.push(from)
-        where += ` and i.created_at::date >= $${args.length}::date`
+        where += ` and (i.created_at AT TIME ZONE 'Africa/Cairo')::date >= $${args.length}::date`
       }
       if (to) {
         args.push(to)
-        where += ` and i.created_at::date <= $${args.length}::date`
+        where += ` and (i.created_at AT TIME ZONE 'Africa/Cairo')::date <= $${args.length}::date`
       }
       args.push(limit)
       const out = await query(
@@ -3301,18 +3318,18 @@ Deno.serve(async (req) => {
       let where = "where coalesce(invoice_lifecycle,'active') != 'cancelled'"
       if (from && to) {
         args.push(from, to)
-        where += ` and created_at::date between $1::date and $2::date`
+        where += ` and (created_at AT TIME ZONE 'Africa/Cairo')::date between $1::date and $2::date`
       } else {
         args.push(days)
-        where += ` and created_at::date >= (now()::date - ($1::int || ' days')::interval)::date`
+        where += ` and (created_at AT TIME ZONE 'Africa/Cairo')::date >= ((now() AT TIME ZONE 'Africa/Cairo')::date - ($1::int || ' days')::interval)::date`
       }
       const out = await query(
-        `select created_at::date as day,
+        `select (created_at AT TIME ZONE 'Africa/Cairo')::date as day,
                 coalesce(sum(total_amount),0) as total_sales,
                 count(*)::int as invoice_count
          from invoices
          ${where}
-         group by created_at::date
+         group by (created_at AT TIME ZONE 'Africa/Cairo')::date
          order by day asc`,
         args,
       )

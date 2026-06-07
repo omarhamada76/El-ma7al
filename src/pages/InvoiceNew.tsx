@@ -698,11 +698,58 @@ export default function InvoiceNew() {
     return result
   }
 
-  const addProductToInvoice = async (entry: (typeof productsWithStock)[0], qty: number = 1) => {
+  const addProductToInvoice = async (
+    entry: (typeof productsWithStock)[0],
+    qty: number = 1,
+    targetExpiryDate?: string | null
+  ) => {
     const { product, stock } = entry
     // Fetch batches for this product in this warehouse
     const productBatches = batchesByProduct.get(product.id) ?? []
     const activeBatches = productBatches.filter((b) => b.unit_type === 'bulk' ? (b.kg_remaining ?? 0) > 0 : (b.quantity ?? 0) > 0)
+
+    // Attempt to match by target expiry date first to avoid opening selection dialog
+    if (targetExpiryDate && activeBatches.length > 0) {
+      const matchingBatch = activeBatches.find((b) => b.expiry_date === targetExpiryDate)
+      if (matchingBatch) {
+        const batchQty = Math.max(1, Math.min(qty, matchingBatch.quantity ?? 0))
+        const price = matchingBatch.selling_price != null && matchingBatch.selling_price > 0 ? matchingBatch.selling_price : product.selling_price
+        setItems((prev) => {
+          const existing = prev.find((i) => i.batch_id === matchingBatch.id)
+          if (existing) {
+            const newQty = Math.min(existing.quantity + batchQty, matchingBatch.quantity ?? 99999)
+            return prev.map((i) =>
+              i === existing
+                ? { ...i, quantity: newQty, total_price: newQty * i.unit_price }
+                : i
+            )
+          }
+          const isSentinel = !matchingBatch.expiry_date || matchingBatch.expiry_date === '9999-12-31'
+          return [
+            ...prev,
+            {
+              product_id: product.id,
+              product_name: product.name,
+              quantity: batchQty,
+              unit_price: price,
+              total_price: price * batchQty,
+              stock,
+              batch_id: matchingBatch.id,
+              batch_expiry: isSentinel ? null : matchingBatch.expiry_date,
+              batch_stock:
+                matchingBatch.unit_type === 'bulk' ? (matchingBatch.kg_remaining ?? 0) : (matchingBatch.quantity ?? 0),
+              bag_id: null,
+              ...(matchingBatch.unit_type === 'bulk' || product.unit_type === 'bulk'
+                ? { bulk_input_unit: 'kg' as const }
+                : {}),
+            },
+          ]
+        })
+        playScanFeedback(true)
+        setTimeout(() => { itemsTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); barcodeInputRef.current?.focus() }, 0)
+        return
+      }
+    }
 
     if (activeBatches.length === 0) {
       // No batches — legacy add without batch_id
@@ -840,9 +887,6 @@ export default function InvoiceNew() {
     setItems((prev) => {
       const next = [...prev]
       const row = next[index]
-      // If batch-bound, cap at batch stock; otherwise cap at warehouse stock
-      // Allow increasing quantity up to the total warehouse stock (row.stock), even if row.batch_id is set.
-      // This supports the "batch overflow" logic on the backend.
       const maxQty = row.stock > 0 ? row.stock : 99999
       const q = Math.max(0, Math.min(qty, maxQty))
       next[index] = { ...row, quantity: q, total_price: q * row.unit_price }
@@ -873,15 +917,15 @@ export default function InvoiceNew() {
       const itemsSnap = itemsRef.current
 
       if (parsed.kind === 'batch') {
-        const raw = trimmed
+        const codeOrId = parsed.code ?? trimmed
         const batchId = parsed.batchId
 
         // RANKED RESOLUTION (Mirroring Inventory Search ranking)
         // 1. Exact string match for Product ID in this warehouse
-        const prodById = !parsed.isExplicit ? productsWithStock.find(p => String(p.product.id) === raw) : null
+        const prodById = !parsed.isExplicit ? productsWithStock.find(p => String(p.product.id) === codeOrId) : null
 
         // 2. Exact string match for Barcode in this warehouse
-        const prodByBarcode = !parsed.isExplicit ? productsWithStock.find(p => (p.product.barcode || '').trim() === raw) : null
+        const prodByBarcode = !parsed.isExplicit ? productsWithStock.find(p => (p.product.barcode || '').trim() === codeOrId) : null
 
         // 3. Match as a Batch ID in this warehouse
         let batch: ProductBatch | undefined = warehouseBatches.find((b) => Number(b.id) === Number(batchId))
@@ -890,12 +934,12 @@ export default function InvoiceNew() {
         if (!parsed.isExplicit) {
           if (prodById) {
             if (import.meta.env.DEV) console.log('[InvoiceNew] Numeric scan resolved to exact Product ID match:', prodById.product.name)
-            void addProductToInvoice(prodById)
+            void addProductToInvoice(prodById, 1, parsed.expiryDate)
             return true
           }
           if (prodByBarcode) {
             if (import.meta.env.DEV) console.log('[InvoiceNew] Numeric scan resolved to exact Barcode match:', prodByBarcode.product.name)
-            void addProductToInvoice(prodByBarcode)
+            void addProductToInvoice(prodByBarcode, 1, parsed.expiryDate)
             return true
           }
         }
@@ -908,9 +952,9 @@ export default function InvoiceNew() {
             if (Number(looked.batch.warehouse_id) !== Number(warehouseId)) {
               // Secondary fallback: if it's a numeric code, maybe it's ALSO a product barcode/ID in this warehouse?
               if (!parsed.isExplicit) {
-                const prodEntry = productsWithStock.find(p => String(p.product.id) === raw || (p.product.barcode || '').trim() === raw)
+                const prodEntry = productsWithStock.find(p => String(p.product.id) === codeOrId || (p.product.barcode || '').trim() === codeOrId)
                 if (prodEntry) {
-                  void addProductToInvoice(prodEntry)
+                  void addProductToInvoice(prodEntry, 1, parsed.expiryDate)
                   return true
                 }
               }
@@ -922,24 +966,24 @@ export default function InvoiceNew() {
           } else if (looked.status === 'not_found' && !parsed.isExplicit) {
             // Final fallback: try search for product anyway
             const prodEntry = productsWithStock.find(p => 
-              String(p.product.id) === raw || 
-              (p.product.barcode || '').trim() === raw ||
-              (p.product.barcode && normalizeArabicNumbers(p.product.barcode).trim() === raw)
+              String(p.product.id) === codeOrId || 
+              (p.product.barcode || '').trim() === codeOrId ||
+              (p.product.barcode && normalizeArabicNumbers(p.product.barcode).trim() === codeOrId)
             )
             if (prodEntry) {
-              void addProductToInvoice(prodEntry)
+              void addProductToInvoice(prodEntry, 1, parsed.expiryDate)
               return true
             }
 
             // Secondary fallback: check if product exists at all (might have 0 stock)
             try {
-              let productInfo = await getProductByBarcode(raw)
-              if (!productInfo && /^\d+$/.test(raw)) {
-                try { productInfo = await getProduct(raw) } catch { /* ignore */ }
+              let productInfo = await getProductByBarcode(codeOrId)
+              if (!productInfo && /^\d+$/.test(codeOrId)) {
+                try { productInfo = await getProduct(codeOrId) } catch { /* ignore */ }
               }
 
               if (productInfo) {
-                setScanError(`المنتج "${productInfo.name}" مسجل بالرقم "${raw}" ولكن ليس له مخزون في هذا المخزن.`)
+                setScanError(`المنتج "${productInfo.name}" مسجل بالرقم "${codeOrId}" ولكنه ليس له مخزون في هذا المخزن.`)
                 return false
               }
             } catch (e) {
@@ -947,7 +991,7 @@ export default function InvoiceNew() {
             }
 
             setScanError(
-              `لا توجد دفعة أو منتج بالرقم "${raw}" في النظام. (Raw: "${raw}")`
+              `لا توجد دفعة أو منتج بالرقم "${codeOrId}" في النظام. (Raw: "${codeOrId}")`
             )
             return false
           } else {
@@ -1122,7 +1166,7 @@ export default function InvoiceNew() {
         setScanError(`المنتج "${product.name}" موجود ولكن ليس له مخزون في هذا المخزن.`)
         return false
       }
-      void addProductToInvoice(entry)
+      void addProductToInvoice(entry, 1, parsed.expiryDate)
       return true
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)

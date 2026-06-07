@@ -1188,6 +1188,17 @@ const handlers = {
       send(res, 400, { message: e?.message || 'تعذر تسجيل الدفعة' })
     }
   },
+  'DELETE /api/v1/payments/:id': async (req, res, _body, { pathParts }) => {
+    if (!requireNotStaff(req, res)) return
+    const id = parseInt(pathParts[1], 10)
+    if (!Number.isFinite(id)) return send(res, 400, { message: 'معرف الدفعة غير صالح' })
+    try {
+      await db.cancelPayment(id)
+      send(res, 204)
+    } catch (e) {
+      send(res, 400, { message: e?.message || 'تعذر إلغاء الدفعة' })
+    }
+  },
 
   'GET /api/v1/safe/balance': async (req, res) => {
     if (!requireNotStaff(req, res)) return
