@@ -45,8 +45,8 @@ You have access to the Supabase MCP server. Use it throughout this
 migration to create tables, run SQL, deploy edge functions, and verify
 data. The Supabase project is already linked.
 
-Project URL: https://durlemdvxspirzgdywwk.supabase.co
-Project ref: durlemdvxspirzgdywwk
+Project URL: https://amndgixbjuncnahuqwcw.supabase.co
+Project ref: amndgixbjuncnahuqwcw
 
 DO NOT hardcode any credentials in source files. Use environment
 variables only. Read all credentials from .env files that already
@@ -284,7 +284,7 @@ The frontend changes are minimal:
    )
 ```
    Add to .env.example:
-   VITE_SUPABASE_URL=https://durlemdvxspirzgdywwk.supabase.co
+   VITE_SUPABASE_URL=https://amndgixbjuncnahuqwcw.supabase.co
    VITE_SUPABASE_ANON_KEY=[user provides this from dashboard]
 
 3. Do NOT change any file in src/api/*.ts
@@ -348,7 +348,7 @@ running in parallel) and the new Postgres backend and compare results.
 Create/update these files:
 
 server/.env (never commit this):
-  DB_URL=postgresql://postgres:[PASSWORD]@db.durlemdvxspirzgdywwk.supabase.co:5432/postgres
+  DB_URL=postgresql://postgres:[PASSWORD]@db.amndgixbjuncnahuqwcw.supabase.co:5432/postgres
   JWT_SECRET=[keep existing value]
   JWT_EXPIRES_IN=7d
   PORT=3001
@@ -357,7 +357,7 @@ server/.env (never commit this):
 
 .env (frontend, never commit):
   VITE_API_ORIGIN=https://[your-backend-url]
-  VITE_SUPABASE_URL=https://durlemdvxspirzgdywwk.supabase.co
+  VITE_SUPABASE_URL=https://amndgixbjuncnahuqwcw.supabase.co
   VITE_SUPABASE_ANON_KEY=[anon key from supabase dashboard]
 
 .env.example (commit this, with placeholders only):

@@ -3477,7 +3477,52 @@ Deno.serve(async (req) => {
         from: cycle.started_at ? toYmd(String(cycle.started_at)) : undefined,
         to: cycle.ended_at ? toYmd(String(cycle.ended_at)) : undefined,
       })
-      return send(200, { ...data, cycle })
+    }
+
+    if (method === 'GET' && path === '/backup/export') {
+      const auth = await requireAuth(req) as Record<string, unknown>
+      const role = String(auth.role || (auth.user_metadata as any)?.role || '')
+      if (role !== 'super_admin') {
+        return send(403, { message: 'غير مصرح — متاح فقط لمدير النظام' })
+      }
+      const tableOrder = [
+        'warehouses',
+        'users',
+        'products',
+        'product_warehouse_stock',
+        'product_batches',
+        'inventory_adjustments',
+        'bag_instances',
+        'clients',
+        'barns',
+        'suppliers',
+        'inventory_transfers',
+        'inventory_transfer_items',
+        'client_billing_cycles',
+        'barn_billing_cycles',
+        'invoices',
+        'invoice_items',
+        'payments',
+        'safe_transactions',
+        'digital_wallets',
+        'wallet_transactions',
+        'supplier_purchases',
+        'supplier_purchase_items',
+        'supplier_payments',
+        'return_documents',
+        'return_items',
+        'settings',
+        'app_settings',
+        'categories',
+        'invoice_item_batches',
+        'invoice_item_bags',
+      ]
+      const data: Record<string, unknown[]> = {}
+      for (const table of tableOrder) {
+        const res = await query(`select * from "${table}"`)
+        data[table] = res.rows
+      }
+      return send(200, data)
     }
 
     if (method === 'GET' && path === '/settings') {

@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useAuthStore } from '@/stores/auth'
 import { api } from '@/api/client'
-import { User, Moon, Sun, Percent, FileText } from 'lucide-react'
+import { User, Moon, Sun, Percent, FileText, Download } from 'lucide-react'
 
 export default function Settings() {
   const user = useAuthStore((s) => s.user)
@@ -34,6 +34,29 @@ export default function Settings() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['app-settings'] }),
   })
 
+  const [exporting, setExporting] = useState(false)
+
+  async function handleExport() {
+    setExporting(true)
+    try {
+      const data = await api.get<Record<string, unknown>>('/backup/export')
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const downloadAnchor = document.createElement('a')
+      downloadAnchor.setAttribute('href', url)
+      const dateStr = new Date().toISOString().slice(0, 10)
+      downloadAnchor.setAttribute('download', `vet-pharmacy-backup-${dateStr}.json`)
+      document.body.appendChild(downloadAnchor)
+      downloadAnchor.click()
+      downloadAnchor.remove()
+      URL.revokeObjectURL(url)
+    } catch (err: any) {
+      console.error(err)
+      alert(err?.message || 'فشل في تصدير البيانات')
+    } finally {
+      setExporting(false)
+    }
+  }
 
   function toggleDark() {
     const newDark = !dark
@@ -167,6 +190,27 @@ export default function Settings() {
           {saveMarkup.isSuccess && <span className="text-sm text-green-600">تم الحفظ</span>}
         </form>
       </section>
+
+      {user?.role === 'super_admin' && (
+        <section className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-6">
+          <h2 className="text-lg font-semibold mb-4 flex items-center gap-2">
+            <Download className="w-5 h-5" />
+            نسخة احتياطية من البيانات
+          </h2>
+          <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
+            قم بتحميل جميع بيانات الموقع في ملف JSON للرجوع إليها أو لحفظها.
+          </p>
+          <button
+            type="button"
+            onClick={handleExport}
+            disabled={exporting}
+            className="px-4 py-2 rounded-lg bg-primary-600 text-white hover:bg-primary-700 font-medium text-sm disabled:opacity-50 flex items-center gap-2"
+          >
+            <Download className="w-4 h-4" />
+            {exporting ? 'جاري التصدير...' : 'تصدير وتحميل البيانات'}
+          </button>
+        </section>
+      )}
 
       <section className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-6">
         <h2 className="text-lg font-semibold mb-2">تسجيل الخروج</h2>

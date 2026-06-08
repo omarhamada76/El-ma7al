@@ -10,7 +10,7 @@
   - `VITE_SUPABASE_URL`
   - `VITE_SUPABASE_ANON_KEY`
 - **Frontend env**
-  - `VITE_API_ORIGIN=https://durlemdvxspirzgdywwk.supabase.co/functions/v1/api`
+  - `VITE_API_ORIGIN=https://amndgixbjuncnahuqwcw.supabase.co/functions/v1/api`
 - **Auth data**
   - Target production users must exist in `auth.users` (and identity row).
 - **Data safety**
@@ -21,7 +21,7 @@
 ## 2) Deployment Steps (safe order)
 
 1. Deploy Edge API:
-   - `supabase functions deploy api --project-ref durlemdvxspirzgdywwk --no-verify-jwt`
+   - `supabase functions deploy api --project-ref amndgixbjuncnahuqwcw --no-verify-jwt`
 2. Build frontend:
    - `npm run build`
 3. Deploy frontend hosting (Netlify/Firebase/your normal path).
@@ -30,7 +30,7 @@
 ## 3) Smoke Test Script
 
 ```bash
-BASE="https://durlemdvxspirzgdywwk.supabase.co/functions/v1/api"
+BASE="https://amndgixbjuncnahuqwcw.supabase.co/functions/v1/api"
 EMAIL="omar.dev.me@gmail.com"
 PASS="GG7G10##ggg"
 

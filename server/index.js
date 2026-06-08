@@ -167,6 +167,15 @@ function requireNotStaff(req, res) {
   return true
 }
 
+function requireSuperAdmin(req, res) {
+  if (!requireAuth(req, res)) return false
+  if (req.auth.role !== 'super_admin') {
+    send(res, 403, { message: 'غير مصرح للقيام بهذه العملية (تتطلب صلاحية مدير فائق)' })
+    return false
+  }
+  return true
+}
+
 function sanitizeClientForStaff(c) {
   if (!c) return c
   const out = { ...c }
@@ -1301,6 +1310,15 @@ const handlers = {
     }
     send(res, 200, result)
   },
+  'GET /api/v1/backup/export': async (req, res) => {
+    if (!requireSuperAdmin(req, res)) return
+    try {
+      const data = await db.exportAllData()
+      send(res, 200, data)
+    } catch (e) {
+      send(res, 500, { message: e.message || 'تعذر تصدير البيانات' })
+    }
+  },
   'GET /api/v1/settings': async (req, res) => {
     if (!requireNotStaff(req, res)) return
     send(res, 200, await db.getAllSettings())
@@ -1379,6 +1397,7 @@ function routeKey(method, path) {
   if (parts[0] === 'barns' && parts.length === 3 && parts[2] === 'statement') {
     return `${method} ${base}/barns/:id/statement`
   }
+  if (parts[0] === 'backup' && parts[1] === 'export') return `${method} ${base}/backup/export`
   if (parts[0] === 'settings') return `${method} ${base}/settings`
   if (parts[0] === 'bag-instances' && parts[1]) return `${method} ${base}/bag-instances/:id`
   if (parts[0] === 'batches' && parts[1]) return `${method} ${base}/batches/:id`

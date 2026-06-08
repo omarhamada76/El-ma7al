@@ -4882,3 +4882,45 @@ export async function getProductHistory(productId) {
   const res = await pool.query(query, [productId])
   return res.rows
 }
+
+export async function exportAllData() {
+  const tableOrder = [
+    'warehouses',
+    'users',
+    'products',
+    'product_warehouse_stock',
+    'product_batches',
+    'inventory_adjustments',
+    'bag_instances',
+    'clients',
+    'barns',
+    'suppliers',
+    'inventory_transfers',
+    'inventory_transfer_items',
+    'client_billing_cycles',
+    'barn_billing_cycles',
+    'invoices',
+    'invoice_items',
+    'payments',
+    'safe_transactions',
+    'digital_wallets',
+    'wallet_transactions',
+    'supplier_purchases',
+    'supplier_purchase_items',
+    'supplier_payments',
+    'return_documents',
+    'return_items',
+    'settings',
+    'app_settings',
+    'categories',
+    'invoice_item_batches',
+    'invoice_item_bags',
+  ]
+  const data = {}
+  for (const table of tableOrder) {
+    const res = await pool.query(`SELECT * FROM "${table}"`)
+    data[table] = res.rows
+  }
+  return data
+}
+
