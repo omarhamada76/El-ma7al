@@ -13,11 +13,17 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
 }
 
+const rawConnectionString = Deno.env.get('DB_URL')!
+const connectionString = rawConnectionString ? rawConnectionString.replace(':5432/', ':6543/') : rawConnectionString
+
 const pool = new pg.Pool({
-  connectionString: Deno.env.get('DB_URL')!,
-  max: 10,
+  connectionString,
+  max: 2,
+  idleTimeoutMillis: 5000,
+  connectionTimeoutMillis: 5000,
   ssl: { rejectUnauthorized: false },
 })
+
 
 let cachedTopProducts: any[] | null = null
 let lastTopProductsFetchTime = 0
