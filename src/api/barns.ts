@@ -5,6 +5,11 @@ export async function getBarn(id: string): Promise<Barn> {
   return api.get(`/barns/${id}`)
 }
 
+export async function getBarns(): Promise<Barn[]> {
+  return api.get('/barns')
+}
+
+
 export async function createBarn(
   clientId: string,
   body: { name: string; initial_debt?: number }

@@ -538,7 +538,16 @@ const handlers = {
     const result = await db.getClientBalance(id)
     send(res, 200, result)
   },
+  'GET /api/v1/barns': async (req, res) => {
+    if (!requireAuth(req, res)) return
+    const list = await db.getAllBarns()
+    if (req.auth.role === 'staff') {
+      return send(res, 200, list.map((b) => sanitizeBarnForStaff(b)))
+    }
+    send(res, 200, list)
+  },
   'GET /api/v1/clients/:id/barns': async (req, res, _body, { pathParts }) => {
+
     if (!requireAuth(req, res)) return
     const clientId = parseInt(pathParts[1], 10)
     const list = await db.getBarnsByClientId(clientId)

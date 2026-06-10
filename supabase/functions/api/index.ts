@@ -1238,7 +1238,31 @@ Deno.serve(async (req) => {
       return send(204, {})
     }
 
+    if (method === 'GET' && path === '/barns') {
+      const auth = await requireAuth(req) as Record<string, unknown>
+      const role = String(auth.role || (auth.user_metadata as any)?.role || '')
+      const out = await query(
+        `SELECT b.*, c.display_name AS client_name
+         FROM barns b
+         LEFT JOIN clients c ON c.id = b.client_id
+         ORDER BY b.name ASC`
+      )
+      const list = out.rows
+      if (role === 'staff') {
+        return send(
+          200,
+          list.map((row) => {
+            const copy = { ...row }
+            delete copy.total_profit
+            return copy
+          })
+        )
+      }
+      return send(200, list)
+    }
+
     const getClientBarns = path.match(/^\/clients\/(\d+)\/barns$/)
+
     if (method === 'GET' && getClientBarns) {
       await requireAuth(req)
       const cid = Number(getClientBarns[1])

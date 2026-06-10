@@ -1548,6 +1548,19 @@ export async function getBarnById(id) {
   }
 }
 
+export async function getAllBarns() {
+  const r = await pool.query(
+    `
+      SELECT b.*, c.display_name AS client_name
+      FROM barns b
+      LEFT JOIN clients c ON c.id = b.client_id
+      ORDER BY b.name ASC
+    `
+  )
+  return r.rows.map((row) => toBarn(row))
+}
+
+
 export async function createBarn(clientId, data) {
   const r = await pool.query(
     `
