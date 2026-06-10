@@ -2695,6 +2695,7 @@ Deno.serve(async (req) => {
       const clientId = url.searchParams.get('client_id')
       const barnId = url.searchParams.get('barn_id')
       const searchId = normalizeArabicNumbers(url.searchParams.get('id') || '')
+      const search = (url.searchParams.get('search') || '').trim()
       const from = (url.searchParams.get('from') || '').trim()
       const to = (url.searchParams.get('to') || '').trim()
       const where: string[] = [`coalesce(invoices.invoice_lifecycle,'active') != 'cancelled'`]
@@ -2739,6 +2740,10 @@ Deno.serve(async (req) => {
       if (searchId) {
         args.push(Number(searchId))
         where.push(`invoices.id = $${args.length}`)
+      }
+      if (search) {
+        args.push(`%${search}%`)
+        where.push(`(b.name ilike $${args.length} or invoices.customer_name ilike $${args.length} or cast(invoices.id as text) ilike $${args.length})`)
       }
       if (from) {
         args.push(from)

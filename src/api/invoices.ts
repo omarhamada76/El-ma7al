@@ -14,6 +14,7 @@ export interface InvoicesParams {
   to?: string
   /** فواتير عليها متبقي (غير مسددة بالكامل) */
   unpaid?: boolean
+  search?: string
 }
 
 export interface CreateInvoiceBody {

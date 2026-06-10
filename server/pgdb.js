@@ -2820,6 +2820,11 @@ export async function getInvoices(limitOrOpts = 50) {
     sql += ` AND invoices.barn_id = $${i++}`
     params.push(Number(opts.barn_id))
   }
+  if (opts.search) {
+    sql += ` AND (b.name ILIKE $${i} OR invoices.customer_name ILIKE $${i} OR CAST(invoices.id AS text) ILIKE $${i})`
+    params.push(`%${opts.search}%`)
+    i++
+  }
   sql += ` ORDER BY invoices.id DESC LIMIT $${i}`
   params.push(limit)
   const r = await pool.query(sql, params)

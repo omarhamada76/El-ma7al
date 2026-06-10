@@ -4,7 +4,6 @@ import { useQuery } from '@tanstack/react-query'
 import { Plus, ArrowLeft } from 'lucide-react'
 import { getInvoices } from '@/api/invoices'
 import { getWarehouses } from '@/api/warehouses'
-import { getBarns } from '@/api/barns'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { paymentMethodLabel } from '@/lib/invoicePdf'
 
@@ -13,7 +12,7 @@ export default function Invoices() {
   /** فلترة آجل / كاش حسب payment_method في الفاتورة */
   const [paymentMethodFilter, setPaymentMethodFilter] = useState('')
   const [warehouseId, setWarehouseId] = useState<number | undefined>(undefined)
-  const [barnId, setBarnId] = useState<number | undefined>(undefined)
+  const [searchQuery, setSearchQuery] = useState('')
   const [dateInput, setDateInput] = useState('')
   /** نطاق التاريخ المرسل للـ API (من — إلى) */
   const [filterFrom, setFilterFrom] = useState('')
@@ -24,8 +23,7 @@ export default function Invoices() {
     setPaymentMethodFilter(searchParams.get('payment_method') || '')
     const w = searchParams.get('warehouse_id')
     setWarehouseId(w && w !== '' ? Number(w) : undefined)
-    const b = searchParams.get('barn_id')
-    setBarnId(b && b !== '' ? Number(b) : undefined)
+    setSearchQuery(searchParams.get('search') || '')
     const f = searchParams.get('from') || ''
     const t = searchParams.get('to') || ''
     setFilterFrom(f)
@@ -45,17 +43,13 @@ export default function Invoices() {
     queryKey: ['warehouses'],
     queryFn: getWarehouses,
   })
-  const { data: barns = [] } = useQuery({
-    queryKey: ['barns-all'],
-    queryFn: getBarns,
-  })
   const { data, isLoading } = useQuery({
-    queryKey: ['invoices', paymentMethodFilter, warehouseId, barnId, filterFrom, filterTo, unpaidOnly],
+    queryKey: ['invoices', paymentMethodFilter, warehouseId, searchQuery, filterFrom, filterTo, unpaidOnly],
     queryFn: () =>
       getInvoices({
         payment_method: paymentMethodFilter || undefined,
         warehouse_id: warehouseId,
-        barn_id: barnId,
+        search: searchQuery || undefined,
         from: filterFrom || undefined,
         to: filterTo || undefined,
         unpaid: unpaidOnly || undefined,
@@ -66,7 +60,7 @@ export default function Invoices() {
   function writeUrl(next: {
     payment_method?: string
     warehouse_id?: number | undefined
-    barn_id?: number | undefined
+    search?: string
     from?: string
     to?: string
     unpaid?: boolean
@@ -82,11 +76,7 @@ export default function Invoices() {
         p.set('warehouse_id', String(next.warehouse_id))
       } else p.delete('warehouse_id')
     }
-    if (next.barn_id !== undefined) {
-      if (next.barn_id != null && Number.isFinite(next.barn_id)) {
-        p.set('barn_id', String(next.barn_id))
-      } else p.delete('barn_id')
-    }
+    if (next.search !== undefined) setOrDel('search', next.search || undefined)
     if (next.from !== undefined) setOrDel('from', next.from || undefined)
     if (next.to !== undefined) setOrDel('to', next.to || undefined)
     if (next.unpaid !== undefined) {
@@ -141,22 +131,17 @@ export default function Invoices() {
             </option>
           ))}
         </select>
-        <select
-          value={barnId ?? ''}
+        <input
+          type="text"
+          value={searchQuery}
           onChange={(e) => {
-            const id = e.target.value ? Number(e.target.value) : undefined
-            setBarnId(id)
-            writeUrl({ barn_id: id })
+            const v = e.target.value
+            setSearchQuery(v)
+            writeUrl({ search: v })
           }}
-          className="px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800"
-        >
-          <option value="">جميع العنابر</option>
-          {barns.map((b) => (
-            <option key={b.id} value={b.id}>
-              {b.name} {b.client_name ? `(${b.client_name})` : ''}
-            </option>
-          ))}
-        </select>
+          placeholder="ابحث باسم العنبر، العميل، الفاتورة..."
+          className="px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 w-full sm:w-64 placeholder:text-gray-400 text-sm font-medium"
+        />
         <input
           type="date"
           value={dateInput}
