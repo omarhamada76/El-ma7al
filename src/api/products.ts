@@ -149,6 +149,7 @@ export async function patchProductBatch(
     purchase_price: number | null
     selling_price: number | null
     expiry_date: string | null
+    reason: string | null
   }>
 ): Promise<ProductBatch> {
   return api.patch<ProductBatch>(`/batches/${batchId}`, body)

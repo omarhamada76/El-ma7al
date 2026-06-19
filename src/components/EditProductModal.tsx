@@ -816,6 +816,10 @@ function BatchRow({
 }) {
   const role = useAuthStore((s) => s.user?.role)
   const showFinancials = canViewFinancials(role)
+  const isFocusInSameBatch = (target: EventTarget | null) => {
+    if (!(target instanceof HTMLElement)) return false
+    return target.id?.endsWith(`-${batch.id}`) || !!target.closest(`[data-batch-id="${batch.id}"]`)
+  }
   const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), [])
   const effectivePurchasePrice =
     batch.purchase_price != null && Number(batch.purchase_price) > 0
@@ -830,6 +834,7 @@ function BatchRow({
   const [kgRem, setKgRem] = useState(String(batch.kg_remaining ?? 0))
   const [pp, setPp] = useState(effectivePurchasePrice > 0 ? String(effectivePurchasePrice) : '')
   const [sp, setSp] = useState(effectiveSellingPrice > 0 ? String(effectiveSellingPrice) : '')
+  const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
   const [rowErr, setRowErr] = useState('')
 
@@ -839,8 +844,19 @@ function BatchRow({
     setKgRem(String(batch.kg_remaining ?? 0))
     setPp(effectivePurchasePrice > 0 ? String(effectivePurchasePrice) : '')
     setSp(effectiveSellingPrice > 0 ? String(effectiveSellingPrice) : '')
+    setReason('')
     setRowErr('')
   }, [batch, effectivePurchasePrice, effectiveSellingPrice])
+
+  const originalExpiryInput = expiryToInputValue(batch.expiry_date)
+  const expiryChanged =
+    inputValueToExpiry(expiryInput) !== inputValueToExpiry(originalExpiryInput)
+  const qtyChanged = Math.floor(Number(qty)) !== Math.floor(Number(batch.quantity ?? 0))
+  const kgChanged = Number(kgRem) !== Number(batch.kg_remaining ?? 0)
+  const ppChanged = (pp === '' ? null : Number(pp)) !== (effectivePurchasePrice > 0 ? effectivePurchasePrice : null)
+  const spChanged = (sp === '' ? null : Number(sp)) !== (effectiveSellingPrice > 0 ? effectiveSellingPrice : null)
+  const hasDirtyChanges = expiryChanged || qtyChanged || kgChanged || ppChanged || spChanged
+  const isQtyOrKgChanged = qtyChanged || kgChanged
 
   const isExpired =
     batch.expiry_date &&
@@ -902,7 +918,9 @@ function BatchRow({
         ...(productUnitBulk
           ? { kg_remaining: Number(kgRem) }
           : { quantity: Math.floor(Number(qty)) }),
+        ...(isQtyOrKgChanged ? { reason: reason.trim() || null } : {}),
       })
+      setReason('')
       onSaved()
     } catch (e) {
       setRowErr(e instanceof Error ? e.message : 'فشل الحفظ')
@@ -937,32 +955,25 @@ function BatchRow({
 
   const whName =
     batch.warehouse_name_ar ?? `مخزن ${batch.warehouse_id}`
-  const originalExpiryInput = expiryToInputValue(batch.expiry_date)
-  const expiryChanged =
-    inputValueToExpiry(expiryInput) !== inputValueToExpiry(originalExpiryInput)
-  const qtyChanged = Math.floor(Number(qty)) !== Math.floor(Number(batch.quantity ?? 0))
-  const kgChanged = Number(kgRem) !== Number(batch.kg_remaining ?? 0)
-  const ppChanged = (pp === '' ? null : Number(pp)) !== (effectivePurchasePrice > 0 ? effectivePurchasePrice : null)
-  const spChanged = (sp === '' ? null : Number(sp)) !== (effectiveSellingPrice > 0 ? effectiveSellingPrice : null)
-  const hasDirtyChanges = expiryChanged || qtyChanged || kgChanged || ppChanged || spChanged
 
   return (
-    <tr
-      className={`border-b border-gray-100 dark:border-gray-700 last:border-0 ${
-        isExpired ? 'bg-red-50 dark:bg-red-900/10' : ''
-      }`}
-    >
+    <>
+      <tr
+        className={`border-b border-gray-100 dark:border-gray-700 last:border-0 ${
+          isExpired ? 'bg-red-50 dark:bg-red-900/10' : ''
+        }`}
+      >
       <td className="py-2 px-2 align-top">{whName}</td>
       <td className="py-2 px-2 align-top">
         {canManage ? (
           <div>
             <input
+              id={`expiry-${batch.id}`}
               type="month"
               value={expiryInput}
               onChange={(e) => setExpiryInput(e.target.value)}
-              onBlur={() => {
-                // Auto-save expiry when user leaves the field so it persists
-                // even if they use the main product save button afterwards.
+              onBlur={(e) => {
+                if (isFocusInSameBatch(e.relatedTarget)) return
                 if (!saving && expiryChanged) {
                   void handleSave()
                 }
@@ -992,12 +1003,14 @@ function BatchRow({
             {canManage ? (
               <div>
                 <input
+                  id={`kg-${batch.id}`}
                   type="number"
                   min={0}
                   step="0.001"
                   value={kgRem}
                   onChange={(e) => setKgRem(e.target.value)}
-                  onBlur={() => {
+                  onBlur={(e) => {
+                    if (isFocusInSameBatch(e.relatedTarget)) return
                     if (!saving && hasDirtyChanges) void handleSave()
                   }}
                   className="w-20 px-1 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900"
@@ -1014,12 +1027,14 @@ function BatchRow({
             <td className="py-2 px-2 align-top">
               {canManage ? (
                 <input
+                  id={`pp-${batch.id}`}
                   type="number"
                   min={0}
                   step={0.01}
                   value={pp}
                   onChange={(e) => setPp(e.target.value)}
-                  onBlur={() => {
+                  onBlur={(e) => {
+                    if (isFocusInSameBatch(e.relatedTarget)) return
                     if (!saving && hasDirtyChanges) void handleSave()
                   }}
                   className="w-24 px-1 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900"
@@ -1032,12 +1047,14 @@ function BatchRow({
           <td className="py-2 px-2 align-top">
             {canManage ? (
               <input
+                id={`sp-${batch.id}`}
                 type="number"
                 min={0}
                 step={0.01}
                 value={sp}
                 onChange={(e) => setSp(e.target.value)}
-                onBlur={() => {
+                onBlur={(e) => {
+                  if (isFocusInSameBatch(e.relatedTarget)) return
                   if (!saving && hasDirtyChanges) void handleSave()
                 }}
                 className="w-24 px-1 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900"
@@ -1053,12 +1070,14 @@ function BatchRow({
             {canManage ? (
               <div>
                 <input
+                  id={`qty-${batch.id}`}
                   type="number"
                   min={0}
                   step={1}
                   value={qty}
                   onChange={(e) => setQty(e.target.value)}
-                  onBlur={() => {
+                  onBlur={(e) => {
+                    if (isFocusInSameBatch(e.relatedTarget)) return
                     if (!saving && hasDirtyChanges) void handleSave()
                   }}
                   className="w-16 px-1 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900"
@@ -1080,12 +1099,14 @@ function BatchRow({
             <td className="py-2 px-2 align-top">
               {canManage ? (
                 <input
+                  id={`pp-${batch.id}`}
                   type="number"
                   min={0}
                   step={0.01}
                   value={pp}
                   onChange={(e) => setPp(e.target.value)}
-                  onBlur={() => {
+                  onBlur={(e) => {
+                    if (isFocusInSameBatch(e.relatedTarget)) return
                     if (!saving && hasDirtyChanges) void handleSave()
                   }}
                   className="w-24 px-1 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900"
@@ -1098,12 +1119,14 @@ function BatchRow({
           <td className="py-2 px-2 align-top">
             {canManage ? (
               <input
+                id={`sp-${batch.id}`}
                 type="number"
                 min={0}
                 step={0.01}
                 value={sp}
                 onChange={(e) => setSp(e.target.value)}
-                onBlur={() => {
+                onBlur={(e) => {
+                  if (isFocusInSameBatch(e.relatedTarget)) return
                   if (!saving && hasDirtyChanges) void handleSave()
                 }}
                 className="w-24 px-1 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900"
@@ -1139,6 +1162,36 @@ function BatchRow({
         </td>
       )}
     </tr>
+    {isQtyOrKgChanged && (
+      <tr 
+        data-batch-id={batch.id}
+        className="bg-amber-50/70 dark:bg-amber-950/30 border-b border-gray-200 dark:border-gray-700"
+      >
+        <td
+          colSpan={(productUnitBulk ? (showFinancials ? 7 : 6) : (showFinancials ? 5 : 4)) + (canManage ? 1 : 0)}
+          className="py-3 px-4"
+        >
+          <div className="flex items-center gap-3" dir="rtl">
+            <span className="text-sm font-bold text-amber-800 dark:text-amber-400 whitespace-nowrap">
+              ملاحظة التعديل:
+            </span>
+            <input
+              id={`reason-${batch.id}`}
+              type="text"
+              placeholder="اكتب سبب تعديل الكمية هنا... (مثال: تسوية جرد، هالك، إلخ)"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              onBlur={(e) => {
+                if (isFocusInSameBatch(e.relatedTarget)) return
+                if (!saving && hasDirtyChanges) void handleSave()
+              }}
+              className="flex-1 text-sm px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-700/60 focus:outline-none focus:ring-2 focus:ring-amber-500 dark:focus:ring-amber-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 shadow-inner"
+            />
+          </div>
+        </td>
+      </tr>
+    )}
+    </>
   )
 }
 

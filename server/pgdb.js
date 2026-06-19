@@ -1472,7 +1472,7 @@ export async function toggleClientFavorite(id) {
   return getClientById(id)
 }
 
-export async function getClientBalance(clientId) {
+export async function getClientBalance(clientId, opts = {}) {
   const c = await getClientById(clientId)
   if (!c) return null
   const r = await pool.query(
@@ -1488,10 +1488,37 @@ export async function getClientBalance(clientId) {
   const paid = Number(r.rows[0]?.paid ?? 0)
   const initialDebt = Number(r.rows[0]?.initial_debt ?? 0)
   const totalAccount = initialDebt + invTotal
+
+  // Query filtered profit
+  const profitParams = [clientId]
+  let profitSql = `
+    SELECT COALESCE(SUM(profit_amount), 0)::float AS profit
+    FROM invoices i
+    WHERE i.client_id = $1
+      AND COALESCE(i.invoice_lifecycle,'active') != 'cancelled'
+  `
+  let idx = 2
+  if (opts.cycleId != null && Number.isFinite(Number(opts.cycleId))) {
+    profitSql += ` AND i.billing_cycle_id = $${idx++}`
+    profitParams.push(Number(opts.cycleId))
+  } else {
+    if (opts.from) {
+      profitSql += ` AND (i.created_at AT TIME ZONE 'Africa/Cairo')::date >= $${idx++}::date`
+      profitParams.push(opts.from)
+    }
+    if (opts.to) {
+      profitSql += ` AND (i.created_at AT TIME ZONE 'Africa/Cairo')::date <= $${idx++}::date`
+      profitParams.push(opts.to)
+    }
+  }
+  const profitRes = await pool.query(profitSql, profitParams)
+  const profit = Number(profitRes.rows[0]?.profit ?? 0)
+
   return {
     total_account: totalAccount,
     total_paid: paid,
     balance: totalAccount - paid,
+    profit,
   }
 }
 
@@ -1547,6 +1574,60 @@ export async function getBarnById(id) {
     balance: totalAccount - paid,
   }
 }
+
+export async function getBarnBalance(barnId, opts = {}) {
+  const b = await getBarnById(barnId)
+  if (!b) return null
+
+  const r = await pool.query(
+    `
+      SELECT
+        COALESCE((SELECT initial_debt FROM barns WHERE id = $1), 0) AS initial_debt,
+        COALESCE((SELECT SUM(total_amount) FROM invoices WHERE barn_id = $1 AND COALESCE(invoice_lifecycle,'active') != 'cancelled'), 0) AS inv_total,
+        COALESCE((SELECT SUM(CASE WHEN COALESCE(payment_method,'') IN ('deferred','آجل','credit') THEN 0 ELSE amount END) FROM payments WHERE barn_id = $1), 0) AS paid
+    `,
+    [barnId]
+  )
+
+  const invTotal = Number(r.rows[0]?.inv_total ?? 0)
+  const paid = Number(r.rows[0]?.paid ?? 0)
+  const initialDebt = Number(r.rows[0]?.initial_debt ?? 0)
+  const totalAccount = initialDebt + invTotal
+
+  // Query filtered profit for this barn
+  const profitParams = [barnId]
+  let profitSql = `
+    SELECT COALESCE(SUM(profit_amount), 0)::float AS profit
+    FROM invoices i
+    WHERE i.barn_id = $1
+      AND COALESCE(i.invoice_lifecycle,'active') != 'cancelled'
+  `
+  let idx = 2
+  if (opts.cycleId != null && Number.isFinite(Number(opts.cycleId))) {
+    profitSql += ` AND i.barn_billing_cycle_id = $${idx++}`
+    profitParams.push(Number(opts.cycleId))
+  } else {
+    if (opts.from) {
+      profitSql += ` AND (i.created_at AT TIME ZONE 'Africa/Cairo')::date >= $${idx++}::date`
+      profitParams.push(opts.from)
+    }
+    if (opts.to) {
+      profitSql += ` AND (i.created_at AT TIME ZONE 'Africa/Cairo')::date <= $${idx++}::date`
+      profitParams.push(opts.to)
+    }
+  }
+
+  const profitRes = await pool.query(profitSql, profitParams)
+  const profit = Number(profitRes.rows[0]?.profit ?? 0)
+
+  return {
+    total_account: totalAccount,
+    total_paid: paid,
+    balance: totalAccount - paid,
+    profit,
+  }
+}
+
 
 export async function getAllBarns() {
   const r = await pool.query(
@@ -2316,6 +2397,9 @@ function buildAccountStatementRows(baseBalance, invoices, payments) {
       row.payment_id = m.payment_id
       if (m.payment_method) row.payment_method = m.payment_method
       if (m.settled_at) row.settled_at = m.settled_at
+    }
+    if (m.barn_name) {
+      row.barn_name = m.barn_name
     }
     rows.push(row)
   }

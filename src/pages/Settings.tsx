@@ -7,7 +7,10 @@ import { User, Moon, Sun, Percent, FileText, Download } from 'lucide-react'
 export default function Settings() {
   const user = useAuthStore((s) => s.user)
   const queryClient = useQueryClient()
-  const [dark, setDark] = useState(false)
+  const [dark, setDark] = useState(() => {
+    if (typeof document === 'undefined') return false
+    return document.documentElement.classList.contains('dark')
+  })
 
   const { data: appSettings } = useQuery({
     queryKey: ['app-settings'],

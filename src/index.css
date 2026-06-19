@@ -11,7 +11,7 @@
 
 body {
   font-family: var(--font-sans);
-  @apply bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100 antialiased;
+  @apply bg-gray-50 dark:bg-zinc-950 text-gray-900 dark:text-zinc-100 antialiased;
 }
 
 /* Glassmorphism Styles */
@@ -22,8 +22,8 @@ body {
   border-left: 1px solid rgba(229, 231, 235, 0.5);
 }
 .dark .glass-sidebar {
-  background: rgba(17, 24, 39, 0.75);
-  border-left: 1px solid rgba(255, 255, 255, 0.05);
+  background: rgba(9, 9, 11, 0.8) !important;
+  border-left: 1px solid rgba(255, 255, 255, 0.03) !important;
 }
 
 .glass-card {
@@ -34,8 +34,8 @@ body {
   @apply shadow-sm transition-all duration-300;
 }
 .dark .glass-card {
-  background: rgba(31, 41, 55, 0.65);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(24, 24, 27, 0.65) !important;
+  border: 1px solid rgba(255, 255, 255, 0.04) !important;
 }
 
 .glass-modal {
@@ -45,8 +45,8 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.2);
 }
 .dark .glass-modal {
-  background: rgba(31, 41, 55, 0.85);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(24, 24, 27, 0.85) !important;
+  border: 1px solid rgba(255, 255, 255, 0.06) !important;
 }
 
 /* Premium Animations & Keyframes */
@@ -225,4 +225,104 @@ body {
 }
 .invoice-success-card-anim {
   animation: invoice-success-pop 0.55s cubic-bezier(0.34, 1.3, 0.64, 1) forwards;
+}
+
+/* Dark Mode Premium Color Overrides (Mapping Gray to zinc/slate) */
+.dark .bg-white {
+  background-color: rgb(24, 24, 27) !important;
+}
+.dark .bg-gray-50 {
+  background-color: rgb(9, 9, 11) !important;
+}
+.dark .bg-gray-100 {
+  background-color: rgb(24, 24, 27) !important;
+}
+.dark .bg-gray-200 {
+  background-color: rgb(39, 39, 42) !important;
+}
+.dark .bg-gray-800 {
+  background-color: rgb(24, 24, 27) !important;
+}
+.dark .bg-gray-900 {
+  background-color: rgb(9, 9, 11) !important;
+}
+.dark .border-gray-100 {
+  border-color: rgba(63, 63, 70, 0.2) !important;
+}
+.dark .border-gray-200 {
+  border-color: rgba(63, 63, 70, 0.3) !important;
+}
+.dark .border-gray-300 {
+  border-color: rgba(63, 63, 70, 0.5) !important;
+}
+.dark .border-gray-600 {
+  border-color: rgba(63, 63, 70, 0.4) !important;
+}
+.dark .border-gray-700 {
+  border-color: rgba(63, 63, 70, 0.3) !important;
+}
+
+/* Dark Mode Text Contrast Corrections */
+.dark .text-gray-900 {
+  color: rgb(244, 244, 245) !important;
+}
+.dark .text-gray-800 {
+  color: rgb(228, 228, 231) !important;
+}
+.dark .text-gray-700 {
+  color: rgb(212, 212, 216) !important;
+}
+.dark .text-gray-600 {
+  color: rgb(161, 161, 170) !important;
+}
+.dark .text-gray-500 {
+  color: rgb(161, 161, 170) !important;
+}
+.dark .text-gray-400 {
+  color: rgb(113, 113, 122) !important;
+}
+.dark .text-gray-300 {
+  color: rgb(82, 82, 91) !important;
+}
+
+/* Global Form Controls in Dark Mode */
+.dark input[type="text"],
+.dark input[type="number"],
+.dark input[type="password"],
+.dark input[type="email"],
+.dark input[type="month"],
+.dark input[type="date"],
+.dark select,
+.dark textarea {
+  background-color: rgba(24, 24, 27, 0.6) !important;
+  border-color: rgba(63, 63, 70, 0.4) !important;
+  color: rgb(244, 244, 245) !important;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+.dark input[type="text"]::placeholder,
+.dark input[type="number"]::placeholder,
+.dark textarea::placeholder {
+  color: rgb(113, 113, 122) !important;
+}
+.dark input:focus,
+.dark select:focus,
+.dark textarea:focus {
+  border-color: rgb(14, 165, 233) !important;
+  box-shadow: 0 0 0 2px rgba(14, 165, 233, 0.2) !important;
+}
+
+/* Premium Webkit Scrollbars for Dark Mode */
+.dark ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.dark ::-webkit-scrollbar-track {
+  background: transparent;
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(63, 63, 70, 0.5);
+  border-radius: 9999px;
+}
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(82, 82, 91, 0.7);
 }

@@ -78,7 +78,7 @@ function movementRowTopBorder(rowIndex: number): string {
 }
 
 /** One or more `<tr>` elements for a single statement row. */
-function statementRowsHtml(row: AccountStatementRow, rowIndex: number): string {
+function statementRowsHtml(row: AccountStatementRow, rowIndex: number, showBarn: boolean): string {
   const isInv = row.type === 'invoice'
   const amtColor = row.direction === 'debit' ? '#b91c1c' : '#047857'
   const rbColor = Number(row.running_balance) < 0 ? '#dc2626' : '#047857'
@@ -114,6 +114,7 @@ function statementRowsHtml(row: AccountStatementRow, rowIndex: number): string {
     return `${trOpen}
     <td style="${tdBase(topMov)}white-space:nowrap;vertical-align:top;">${formatStatementDate(row.date)}</td>
     <td style="${tdBase(topMov)}vertical-align:top;">${typeBadge}</td>
+    ${showBarn ? `<td style="${tdBase(topMov)}vertical-align:top;white-space:nowrap;color:#4b5563;">${escapeHtml(row.barn_name || '—')}</td>` : ''}
     <td style="${tdBase(topMov)}vertical-align:top;">${descStack}</td>
     <td style="${tdBase(topMov)}vertical-align:top;">${qtyStack}</td>
     <td style="${tdBase(topMov)}vertical-align:top;">${unitStack}</td>
@@ -131,6 +132,7 @@ function statementRowsHtml(row: AccountStatementRow, rowIndex: number): string {
     return `${trOpen}
     <td style="${tdBase(topMov)}white-space:nowrap;">${formatStatementDate(row.date)}</td>
     <td style="${tdBase(topMov)}">${typeBadge}</td>
+    ${showBarn ? `<td style="${tdBase(topMov)}white-space:nowrap;color:#4b5563;">${escapeHtml(row.barn_name || '—')}</td>` : ''}
     <td style="${tdBase(topMov)}">${desc}</td>
     <td style="${tdBase(topMov)}">${pdfCellQty(row.quantity)}</td>
     <td style="${tdBase(topMov)}">${pdfCellUnitPrice(row.unit_price)}</td>
@@ -153,6 +155,7 @@ function statementRowsHtml(row: AccountStatementRow, rowIndex: number): string {
   return `${trOpen}
     <td style="${tdBase(topMov)}white-space:nowrap;">${formatStatementDate(row.date)}</td>
     <td style="${tdBase(topMov)}">${typeBadge}</td>
+    ${showBarn ? `<td style="${tdBase(topMov)}white-space:nowrap;color:#4b5563;">${escapeHtml(row.barn_name || '—')}</td>` : ''}
     <td style="${tdBase(topMov)}">${paymentDesc}</td>
     <td style="${tdBase(topMov)}">${pdfCellQty(row.quantity)}</td>
     <td style="${tdBase(topMov)}">${pdfCellUnitPrice(row.unit_price)}</td>
@@ -168,7 +171,8 @@ function buildStatementHtml(
   to: string,
   statement: AccountStatement,
 ): string {
-  const rows = statement.rows.map((row, i) => statementRowsHtml(row, i)).join('')
+  const showBarn = statement.rows.some((r) => !!r.barn_name)
+  const rows = statement.rows.map((row, i) => statementRowsHtml(row, i, showBarn)).join('')
   const extraNote = statement.cycle
     ? '<p style="margin:8px 0 14px;font-size:12px;color:#444;line-height:1.55;text-align:center;max-width:720px;margin-left:auto;margin-right:auto;">الحساب السابق يشمل المديونية المتراكمة (مدى الحياة) عند بدء الدورة. الجدول يعرض فقط الفواتير والسداد المسجّل ضمن هذه الدورة.</p>'
     : statement.after_cycle
@@ -201,6 +205,7 @@ function buildStatementHtml(
         <tr style="background:#f3f4f6;">
           <th style="padding:6px 8px;border:1px solid #ddd;">التاريخ</th>
           <th style="padding:6px 8px;border:1px solid #ddd;">النوع</th>
+          ${showBarn ? '<th style="padding:6px 8px;border:1px solid #ddd;">العنبر</th>' : ''}
           <th style="padding:6px 8px;border:1px solid #ddd;">البيان</th>
           <th style="padding:6px 8px;border:1px solid #ddd;">الكمية</th>
           <th style="padding:6px 8px;border:1px solid #ddd;">سعر الوحدة</th>
@@ -210,7 +215,7 @@ function buildStatementHtml(
         </tr>
       </thead>
       <tbody>
-        ${rows || '<tr><td colspan="8" style="padding:12px;text-align:center;color:#666;">لا توجد حركات في الفترة المحددة</td></tr>'}
+        ${rows || `<tr><td colspan="${showBarn ? 9 : 8}" style="padding:12px;text-align:center;color:#666;">لا توجد حركات في الفترة المحددة</td></tr>`}
       </tbody>
     </table>
   `

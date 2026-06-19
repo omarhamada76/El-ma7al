@@ -2,7 +2,7 @@ import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, ArrowLeft, FileSpreadsheet, Pencil, Trash2 } from 'lucide-react'
-import { getBarn, updateBarn, deleteBarn } from '@/api/barns'
+import { getBarn, updateBarn, deleteBarn, getBarnBalance } from '@/api/barns'
 import { getBarnBillingCycles, startBarnBillingCycle, endBarnBillingCycle } from '@/api/barnBillingCycles'
 import AddBarnModal from '@/components/AddBarnModal'
 import { getPayments } from '@/api/payments'
@@ -20,10 +20,28 @@ export default function BarnDetail() {
   const [cycleNotice, setCycleNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
   const [editOpen, setEditOpen] = useState(false)
 
+  // Period / Cycle Filter States
+  const [filterMode, setFilterMode] = useState<'all' | 'custom' | 'cycle'>('all')
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
+  const [selectedCycleId, setSelectedCycleId] = useState('')
+
   const { data: barn, isLoading } = useQuery({
     queryKey: ['barn', id],
     queryFn: () => getBarn(id!),
     enabled: !!id,
+  })
+
+  // Fetch Barn Balance Stats (optionally filtered by dates or billing cycle)
+  const { data: balanceData } = useQuery({
+    queryKey: ['barn', id, 'balance', filterMode, fromDate, toDate, selectedCycleId],
+    queryFn: () =>
+      getBarnBalance(id!, {
+        from: filterMode === 'custom' ? fromDate : undefined,
+        to: filterMode === 'custom' ? toDate : undefined,
+        cycle_id: filterMode === 'cycle' && selectedCycleId ? Number(selectedCycleId) : undefined,
+      }),
+    enabled: !!id && showFinancials,
   })
 
   const updateBarnMutation = useMutation({
@@ -170,124 +188,213 @@ export default function BarnDetail() {
       />
 
       {showFinancials && (
-      <div className="p-4 rounded-xl border border-primary-200 dark:border-primary-800 bg-primary-50/50 dark:bg-primary-950/20">
-        <h2 className="text-lg font-semibold mb-2">الدورة المحاسبية</h2>
-        <p className="text-sm text-gray-600 dark:text-gray-400 mb-3">
-          عند بدء دورة يُحفظ تاريخ البداية، وتُسجَّل فواتير وسداد هذا العنبر ضمن الدورة المفتوحة. عند الإغلاق يُحتسب
-          الرصيد الختامي؛ المبلغ غير المسوّى يُعرض كمديونية متراكمة في بداية الدورة التالية عند بدئها.
-        </p>
-        {cyclesQueryError && (
-          <div className="mb-3 p-3 rounded-lg bg-red-50 dark:bg-red-900/20 text-red-800 dark:text-red-200 text-sm">
-            {cyclesQueryErr instanceof Error
-              ? cyclesQueryErr.message
-              : 'تعذر تحميل بيانات الدورات. تأكد من تشغيل الخادم وأنك مسجّل الدخول.'}
-          </div>
-        )}
-        {cycleNotice && (
-          <div
-            className={
-              cycleNotice.type === 'success'
-                ? 'mb-3 p-3 rounded-lg bg-emerald-50 dark:bg-emerald-900/20 text-emerald-900 dark:text-emerald-100 text-sm'
-                : 'mb-3 p-3 rounded-lg bg-red-50 dark:bg-red-900/20 text-red-800 dark:text-red-200 text-sm'
-            }
-            role="status"
-          >
-            {cycleNotice.text}
-          </div>
-        )}
-        {openCycle ? (
-          <div className="space-y-3">
-            <div className="text-sm">
-              <span className="font-medium text-emerald-700 dark:text-emerald-300">دورة مفتوحة</span>
-              <span className="mx-2">من {openCycle.started_at.slice(0, 10)}</span>
-              <span className="text-gray-500">
-                — رصيد افتتاحي للدورة: {formatCurrency(openCycle.carry_in)}
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-2 items-end">
-              <div>
-                <label className="block text-xs text-gray-500 mb-1">تاريخ إغلاق الدورة</label>
-                <input
-                  type="date"
-                  value={cycleEndDate}
-                  onChange={(e) => setCycleEndDate(e.target.value)}
-                  className="px-2 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm"
-                />
-              </div>
-              <button
-                type="button"
-                disabled={endCycleMutation.isPending}
-                onClick={() => {
-                  setCycleNotice(null)
-                  endCycleMutation.mutate()
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* Period & Profit Filter Card */}
+          <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-gray-800 dark:text-gray-200">تصفية فترة الربح</h3>
+              <select
+                value={filterMode}
+                onChange={(e) => {
+                  const mode = e.target.value as 'all' | 'custom' | 'cycle'
+                  setFilterMode(mode)
+                  if (mode === 'all') {
+                    setSelectedCycleId('')
+                    setFromDate('')
+                    setToDate('')
+                  } else if (mode === 'cycle') {
+                    setFromDate('')
+                    setToDate('')
+                    if (openCycleId) setSelectedCycleId(String(openCycleId))
+                    else if (billingCycles.length > 0) setSelectedCycleId(String(billingCycles[0].id))
+                  } else {
+                    setSelectedCycleId('')
+                    setFromDate(localISODate())
+                    setToDate(localISODate())
+                  }
                 }}
-                className="px-3 py-2 rounded-lg border border-amber-600 text-amber-800 dark:text-amber-200 hover:bg-amber-50 dark:hover:bg-amber-900/30 text-sm font-medium disabled:opacity-50"
+                className="px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-sm font-medium focus:ring-2 focus:ring-primary-500 outline-none"
               >
-                {endCycleMutation.isPending ? 'جاري…' : 'إنهاء الدورة'}
-              </button>
-              <Link
-                to={`/barns/${id}/account-statement?cycleId=${openCycle.id}`}
-                className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-primary-600 text-white hover:bg-primary-700 text-sm font-medium"
+                <option value="all">كل الأوقات</option>
+                <option value="cycle">الدورة المحاسبية</option>
+                <option value="custom">فترة مخصصة</option>
+              </select>
+            </div>
+
+            {filterMode === 'cycle' && (
+              <div className="space-y-2">
+                <label className="block text-xs text-gray-500">اختر الدورة</label>
+                <select
+                  value={selectedCycleId}
+                  onChange={(e) => {
+                    setSelectedCycleId(e.target.value)
+                  }}
+                  className="w-full px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-sm font-medium focus:ring-2 focus:ring-primary-500 outline-none"
+                >
+                  <option value="">— اختر الدورة —</option>
+                  {billingCycles.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      دورة #{c.id} ({c.ended_at ? 'مغلقة' : 'مفتوحة'})
+                    </option>
+                  ))}
+                </select>
+                {selectedCycleId && (() => {
+                  const selectedCycle = billingCycles.find((c) => String(c.id) === selectedCycleId)
+                  if (!selectedCycle) return null
+                  return (
+                    <div className="text-xs text-gray-500">
+                      الفترة: {formatDate(selectedCycle.started_at)}
+                      {selectedCycle.ended_at ? ` إلى ${formatDate(selectedCycle.ended_at)}` : ' (مستمرة حتى اليوم)'}
+                    </div>
+                  )
+                })()}
+              </div>
+            )}
+
+            {filterMode === 'custom' && (
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-gray-500 mb-1">من تاريخ</label>
+                  <input
+                    type="date"
+                    value={fromDate}
+                    onChange={(e) => setFromDate(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-sm focus:ring-2 focus:ring-primary-500 outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-gray-500 mb-1">إلى تاريخ</label>
+                  <input
+                    type="date"
+                    value={toDate}
+                    onChange={(e) => setToDate(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-sm focus:ring-2 focus:ring-primary-500 outline-none"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Billing Cycle Management Card */}
+          <div className="p-4 rounded-xl border border-primary-200 dark:border-primary-800 bg-primary-50/50 dark:bg-primary-950/20 space-y-3">
+            <h2 className="text-lg font-semibold mb-2">الدورة المحاسبية</h2>
+            {cyclesQueryError && (
+              <div className="mb-3 p-3 rounded-lg bg-red-50 dark:bg-red-900/20 text-red-800 dark:text-red-200 text-sm">
+                {cyclesQueryErr instanceof Error
+                  ? cyclesQueryErr.message
+                  : 'تعذر تحميل بيانات الدورات. تأكد من تشغيل الخادم وأنك مسجّل الدخول.'}
+              </div>
+            )}
+            {cycleNotice && (
+              <div
+                className={
+                  cycleNotice.type === 'success'
+                    ? 'mb-3 p-3 rounded-lg bg-emerald-50 dark:bg-emerald-900/20 text-emerald-900 dark:text-emerald-100 text-sm'
+                    : 'mb-3 p-3 rounded-lg bg-red-50 dark:bg-red-900/20 text-red-800 dark:text-red-200 text-sm'
+                }
+                role="status"
               >
-                كشف حساب الدورة
-              </Link>
-            </div>
-          </div>
-        ) : (
-          <div className="flex flex-wrap gap-2 items-end">
-            <div>
-              <label className="block text-xs text-gray-500 mb-1">تاريخ بدء الدورة</label>
-              <input
-                type="date"
-                value={cycleStartDate}
-                onChange={(e) => setCycleStartDate(e.target.value)}
-                className="px-2 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm"
-              />
-            </div>
-            <button
-              type="button"
-              disabled={startCycleMutation.isPending}
-              onClick={() => {
-                setCycleNotice(null)
-                startCycleMutation.mutate()
-              }}
-              className="px-3 py-2 rounded-lg bg-primary-600 text-white hover:bg-primary-700 text-sm font-medium disabled:opacity-50"
-            >
-              {startCycleMutation.isPending ? 'جاري الحفظ…' : 'بدء دورة'}
-            </button>
-          </div>
-        )}
-        {billingCycles.length > 0 && (
-          <details className="mt-3 text-sm">
-            <summary className="cursor-pointer text-primary-600 dark:text-primary-400">سجل الدورات السابقة</summary>
-            <ul className="mt-2 space-y-1 text-gray-600 dark:text-gray-400">
-              {billingCycles.map((c) => (
-                <li key={c.id}>
-                  دورة #{c.id}: {c.started_at.slice(0, 10)} —{' '}
-                  {c.ended_at ? c.ended_at.slice(0, 10) : 'مفتوحة'}
-                  {c.carryover_out != null && (
-                    <span className="mr-2"> — ختامي: {formatCurrency(c.carryover_out)}</span>
-                  )}
-                  <Link
-                    to={`/barns/${id}/account-statement?cycleId=${c.id}`}
-                    className="mr-2 text-primary-600 dark:text-primary-400 hover:underline"
+                {cycleNotice.text}
+              </div>
+            )}
+            {openCycle ? (
+              <div className="space-y-3">
+                <div className="text-sm">
+                  <span className="font-medium text-emerald-700 dark:text-emerald-300">دورة مفتوحة</span>
+                  <span className="mx-2">من {openCycle.started_at.slice(0, 10)}</span>
+                  <span className="text-gray-500 block mt-1 font-semibold">
+                    رصيد افتتاحي: {formatCurrency(openCycle.carry_in)}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2 items-end">
+                  <div className="flex-1 min-w-[120px]">
+                    <label className="block text-xs text-gray-500 mb-1">تاريخ إغلاق الدورة</label>
+                    <input
+                      type="date"
+                      value={cycleEndDate}
+                      onChange={(e) => setCycleEndDate(e.target.value)}
+                      className="px-2 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={endCycleMutation.isPending}
+                    onClick={() => {
+                      setCycleNotice(null)
+                      endCycleMutation.mutate()
+                    }}
+                    className="px-3 py-2 rounded-lg border border-amber-600 text-amber-800 dark:text-amber-200 hover:bg-amber-50 dark:hover:bg-amber-900/30 text-xs font-semibold disabled:opacity-50"
                   >
-                    كشف
+                    {endCycleMutation.isPending ? 'جاري…' : 'إنهاء الدورة'}
+                  </button>
+                  <Link
+                    to={`/barns/${id}/account-statement?cycleId=${openCycle.id}`}
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-primary-600 text-white hover:bg-primary-700 text-xs font-semibold"
+                  >
+                    كشف الدورة
                   </Link>
-                  {c.ended_at && (
-                    <Link
-                      to={`/barns/${id}/account-statement?afterCycleId=${c.id}`}
-                      className="text-primary-600 dark:text-primary-400 hover:underline"
-                    >
-                      بعد الدورة
-                    </Link>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </details>
-        )}
-      </div>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-2 items-end">
+                <div className="flex-1 min-w-[120px]">
+                  <label className="block text-xs text-gray-500 mb-1">تاريخ بدء الدورة</label>
+                  <input
+                    type="date"
+                    value={cycleStartDate}
+                    onChange={(e) => setCycleStartDate(e.target.value)}
+                    className="px-2 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={startCycleMutation.isPending}
+                  onClick={() => {
+                    setCycleNotice(null)
+                    startCycleMutation.mutate()
+                  }}
+                  className="px-3 py-2 rounded-lg bg-primary-600 text-white hover:bg-primary-700 text-xs font-semibold disabled:opacity-50"
+                >
+                  {startCycleMutation.isPending ? 'جاري الحفظ…' : 'بدء دورة'}
+                </button>
+              </div>
+            )}
+            {billingCycles.length > 0 && (
+              <details className="mt-3 text-sm">
+                <summary className="cursor-pointer text-primary-600 dark:text-primary-400 font-medium">سجل الدورات السابقة ({billingCycles.length})</summary>
+                <ul className="mt-2 space-y-1 text-gray-600 dark:text-gray-400 max-h-24 overflow-y-auto divide-y divide-gray-100 dark:divide-gray-800">
+                  {billingCycles.map((c) => (
+                    <li key={c.id} className="py-1 flex items-center justify-between flex-wrap gap-1">
+                      <span>
+                        دورة #{c.id}: {c.started_at.slice(0, 10)} —{' '}
+                        {c.ended_at ? c.ended_at.slice(0, 10) : 'مفتوحة'}
+                        {c.carryover_out != null && (
+                          <span className="mr-2"> — ختامي: {formatCurrency(c.carryover_out)}</span>
+                        )}
+                      </span>
+                      <div className="flex gap-2">
+                        <Link
+                          to={`/barns/${id}/account-statement?cycleId=${c.id}`}
+                          className="text-primary-600 dark:text-primary-400 hover:underline font-bold"
+                        >
+                          كشف
+                        </Link>
+                        {c.ended_at && (
+                          <Link
+                            to={`/barns/${id}/account-statement?afterCycleId=${c.id}`}
+                            className="text-primary-600 dark:text-primary-400 hover:underline font-bold"
+                          >
+                            بعد الدورة
+                          </Link>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </div>
+        </div>
       )}
 
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
@@ -296,11 +403,22 @@ export default function BarnDetail() {
           <p className="text-xl font-bold mt-1">{barn.total_invoices}</p>
         </div>
         {showFinancials && (
-          <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-            <p className="text-sm text-gray-500 dark:text-gray-400">إجمالي الربح</p>
-            <p className="text-xl font-bold mt-1 text-emerald-600 dark:text-emerald-400">
-              {formatCurrency(barn.total_profit)}
-            </p>
+          <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 flex flex-col justify-between">
+            <div>
+              <p className="text-sm text-gray-500 dark:text-gray-400 font-medium">
+                {filterMode !== 'all' ? 'الربح للفترة المحددة' : 'إجمالي الربح'}
+              </p>
+              <p className="text-xl font-bold mt-1 text-emerald-600 dark:text-emerald-400">
+                {formatCurrency(filterMode !== 'all' ? (balanceData?.profit ?? 0) : (balanceData?.profit ?? barn.total_profit ?? 0))}
+              </p>
+            </div>
+            {filterMode !== 'all' && (
+              <span className="text-[10px] text-gray-400 mt-2">
+                {filterMode === 'cycle'
+                  ? `للدورة #${selectedCycleId}`
+                  : `من ${fromDate || '—'} إلى ${toDate || '—'}`}
+              </span>
+            )}
           </div>
         )}
         {showFinancials && (
@@ -308,19 +426,19 @@ export default function BarnDetail() {
             <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
               <p className="text-sm text-gray-500 dark:text-gray-400">الحساب</p>
               <p className="text-xl font-bold mt-1 text-gray-900 dark:text-white">
-                {formatCurrency(barn.total_account)}
+                {formatCurrency(balanceData?.total_account ?? barn.total_account ?? 0)}
               </p>
             </div>
             <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
               <p className="text-sm text-gray-500 dark:text-gray-400">السداد</p>
               <p className="text-xl font-bold mt-1 text-blue-600 dark:text-blue-400">
-                {formatCurrency(barn.total_paid)}
+                {formatCurrency(balanceData?.total_paid ?? barn.total_paid ?? 0)}
               </p>
             </div>
             <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
               <p className="text-sm text-gray-500 dark:text-gray-400">المديونية</p>
               <p className="text-xl font-bold mt-1 text-red-600 dark:text-red-400">
-                {formatCurrency(barn.balance)}
+                {formatCurrency(balanceData?.balance ?? barn.balance ?? 0)}
               </p>
             </div>
           </>

@@ -59,6 +59,8 @@ export default function AccountStatementTable({
     )
   }
 
+  const hasBarn = rows.some((r) => !!r.barn_name)
+
   /** Sticky `<thead>` scrolls with dashboard `<main>`; avoid wrapping this table in `overflow-x-auto` or sticky breaks. */
   const thClass = cn(
     'text-right py-2.5 px-2 sm:py-4 sm:px-3 align-bottom text-xs sm:text-sm',
@@ -68,22 +70,24 @@ export default function AccountStatementTable({
   )
 
   const tdPad = 'py-2.5 px-2 sm:py-3.5 sm:px-3'
+  const minWidthCls = hasBarn ? 'min-w-[38rem] sm:min-w-[46rem]' : 'min-w-[34rem] sm:min-w-[40rem]'
 
   return (
-    <div className="w-full min-w-[34rem] sm:min-w-[40rem]">
+    <div className={cn("w-full", minWidthCls)}>
       <div className="sm:hidden w-full px-3 pb-2 box-border">
         <p className="block w-full text-[11px] text-gray-500 dark:text-gray-400 text-right leading-snug rounded-md border border-gray-100 dark:border-gray-700/80 bg-gray-50/90 dark:bg-gray-900/40 px-2.5 py-1.5">
           مرّر أفقياً لعرض جميع أعمدة الجدول
         </p>
       </div>
       <table
-        className="w-full text-xs sm:text-sm min-w-[34rem] sm:min-w-[40rem] text-right border-separate border-spacing-0"
+        className={cn("w-full text-xs sm:text-sm text-right border-separate border-spacing-0", minWidthCls)}
         dir="rtl"
       >
         <thead className="sticky top-0 z-20">
           <tr>
             <th className={cn(thClass, 'whitespace-nowrap')}>التاريخ</th>
             <th className={cn(thClass, 'whitespace-nowrap')}>النوع</th>
+            {hasBarn && <th className={cn(thClass, 'whitespace-nowrap')}>العنبر</th>}
             <th className={cn(thClass, 'min-w-[8.5rem] sm:min-w-[10rem]')}>البيان</th>
             <th className={cn(thClass, 'whitespace-nowrap')}>الكمية</th>
             <th className={cn(thClass, 'whitespace-nowrap')}>سعر الوحدة</th>
@@ -186,6 +190,11 @@ export default function AccountStatementTable({
                     {formatStatementDate(row.date)}
                   </td>
                   <td className={cn(tdPad, 'align-top')}>{typeBadge}</td>
+                  {hasBarn && (
+                    <td className={cn(tdPad, 'align-top text-gray-600 dark:text-gray-400 font-medium whitespace-nowrap')}>
+                      {row.barn_name || '—'}
+                    </td>
+                  )}
                   <td className={cn(tdPad, 'align-top text-right max-w-[14rem] sm:max-w-none')}>{descStack}</td>
                   <td className={cn(tdPad, 'align-top')}>{qtyLines}</td>
                   <td className={cn(tdPad, 'align-top')}>{unitLines}</td>
@@ -215,6 +224,11 @@ export default function AccountStatementTable({
                   {formatStatementDate(row.date)}
                 </td>
                 <td className={cn(tdPad, 'align-top')}>{typeBadge}</td>
+                {hasBarn && (
+                  <td className={cn(tdPad, 'align-top text-gray-600 dark:text-gray-400 font-medium whitespace-nowrap')}>
+                    {row.barn_name || '—'}
+                  </td>
+                )}
                 <td className={cn(tdPad, 'align-top text-right max-w-[14rem] sm:max-w-none')}>
                   {isInv && row.invoice_id != null ? (
                     <Link

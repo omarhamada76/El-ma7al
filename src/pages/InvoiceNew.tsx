@@ -163,6 +163,8 @@ export default function InvoiceNew() {
     null | { kind: 'created' } | { kind: 'updated'; id: string }
   >(null)
   const editMetaAppliedRef = useRef(false)
+  /** Track the original barn_id of the invoice being edited, so we can invalidate the old barn when it changes. */
+  const [originalBarnId, setOriginalBarnId] = useState<string>('')
   const warehouseSelectRef = useRef<HTMLSelectElement>(null)
   const itemsTableRef = useRef<HTMLTableSectionElement>(null)
   const barcodeInputRef = useRef<HTMLInputElement>(null)
@@ -309,7 +311,9 @@ export default function InvoiceNew() {
     if (!isEdit || !invoiceToEdit || editMetaAppliedRef.current) return
     editMetaAppliedRef.current = true
     setClientId(String(invoiceToEdit.client_id))
-    setBarnId(invoiceToEdit.barn_id ? String(invoiceToEdit.barn_id) : '')
+    const editBarn = invoiceToEdit.barn_id ? String(invoiceToEdit.barn_id) : ''
+    setBarnId(editBarn)
+    setOriginalBarnId(editBarn)
     setWarehouseId(String(invoiceToEdit.warehouse_id))
     setNotes(invoiceToEdit.notes ?? '')
     setPaymentMethod(invoiceToEdit.payment_method === 'cash' ? 'cash' : 'credit')
@@ -529,6 +533,10 @@ export default function InvoiceNew() {
       }
       if (barnId) {
         queryClient.invalidateQueries({ queryKey: ['barn', barnId] })
+      }
+      // If barn was changed, also invalidate the OLD barn so its balance is refreshed
+      if (originalBarnId && originalBarnId !== barnId) {
+        queryClient.invalidateQueries({ queryKey: ['barn', originalBarnId] })
       }
       setInvoiceSuccess({ kind: 'updated', id })
     },
@@ -1743,12 +1751,12 @@ export default function InvoiceNew() {
                 <select
                   value={barnId}
                   onChange={(e) => setBarnId(e.target.value)}
-                  disabled={!clientId || isEdit}
+                  disabled={!clientId}
                   required={barns.length > 0}
                   className={cn(
                     'w-full px-3 py-1.5 text-sm rounded-lg border bg-white dark:bg-gray-900',
                     'border-gray-300 dark:border-gray-700 focus:ring-2 focus:ring-primary-500 outline-none',
-                    (!clientId || isEdit) && 'opacity-60 cursor-not-allowed'
+                    !clientId && 'opacity-60 cursor-not-allowed'
                   )}
                 >
                   <option value="">{barns.length > 0 ? '— اختر العنبر —' : '— بدون عنبر —'}</option>

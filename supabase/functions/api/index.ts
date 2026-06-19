@@ -655,6 +655,9 @@ async function buildAccountStatement(params: {
       if (m.payment_method) row.payment_method = m.payment_method
       if (m.settled_at) row.settled_at = m.settled_at
     }
+    if (m.barn_name) {
+      row.barn_name = m.barn_name
+    }
     outRows.push(row)
   }
 
@@ -1373,6 +1376,10 @@ Deno.serve(async (req) => {
     if (method === 'GET' && getClientBalance) {
       await requireAuth(req)
       const cid = Number(getClientBalance[1])
+      const from = (url.searchParams.get('from') || '').trim() || undefined
+      const to = (url.searchParams.get('to') || '').trim() || undefined
+      const cycleId = url.searchParams.get('cycle_id') ? Number(url.searchParams.get('cycle_id')) : undefined
+
       const out = await query(
         `select
            coalesce((select initial_debt from clients where id = $1),0) + coalesce((select sum(initial_debt) from barns where client_id = $1), 0) as initial_debt,
@@ -1385,10 +1392,37 @@ Deno.serve(async (req) => {
       const invTotal = Number(row?.inv_total ?? 0)
       const paid = Number(row?.paid ?? 0)
       const totalAccount = initialDebt + invTotal
+
+      // Filtered profit query
+      const profitParams: unknown[] = [cid]
+      let profitSql = `
+        select coalesce(sum(profit_amount), 0)::float as profit
+        from invoices i
+        where i.client_id = $1
+          and coalesce(i.invoice_lifecycle,'active') != 'cancelled'
+      `
+      let idx = 2
+      if (cycleId != null && Number.isFinite(cycleId)) {
+        profitSql += ` and i.billing_cycle_id = $${idx++}`
+        profitParams.push(cycleId)
+      } else {
+        if (from) {
+          profitSql += ` and (i.created_at AT TIME ZONE 'Africa/Cairo')::date >= $${idx++}::date`
+          profitParams.push(from)
+        }
+        if (to) {
+          profitSql += ` and (i.created_at AT TIME ZONE 'Africa/Cairo')::date <= $${idx++}::date`
+          profitParams.push(to)
+        }
+      }
+      const profitRes = await query(profitSql, profitParams)
+      const profit = Number(profitRes.rows?.[0]?.profit ?? 0)
+
       return send(200, {
         total_account: totalAccount,
         total_paid: paid,
         balance: totalAccount - paid,
+        profit,
       })
     }
 

@@ -39,6 +39,14 @@ export interface ClientBalance {
   total_account: number
   total_paid: number
   balance: number
+  profit?: number
+}
+
+export interface BarnBalance {
+  total_account: number
+  total_paid: number
+  balance: number
+  profit?: number
 }
 
 export interface Barn {
@@ -365,6 +373,7 @@ export interface AccountStatementRow {
   items?: { product_name: string; quantity: number; total_price?: number }[]
   payment_method?: string
   settled_at?: string | null
+  barn_name?: string | null
 }
 
 export interface AccountStatement {

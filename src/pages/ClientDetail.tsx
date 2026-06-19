@@ -5,7 +5,7 @@ import { FileSpreadsheet, Phone, MessageCircle, Plus, ArrowRight, ArrowLeft, Pen
 import { getClient, getClientBarns, getClientBalance, updateClient, deleteClient } from '@/api/clients'
 import { createBarn, updateBarn } from '@/api/barns'
 import { getPayments } from '@/api/payments'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { formatCurrency, formatDate, localISODate } from '@/lib/utils'
 import { cn } from '@/lib/utils'
 import AddBarnModal from '@/components/AddBarnModal'
 import AddClientModal from '@/components/AddClientModal'
@@ -73,9 +73,19 @@ export default function ClientDetail() {
     queryFn: () => getClientBarns(id!),
     enabled: !!id,
   })
+  // Period Filter States
+  const [filterMode, setFilterMode] = useState<'all' | 'custom'>('all')
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
+
+  // Fetch Balanced Stats
   const { data: balanceData } = useQuery({
-    queryKey: ['client', id, 'balance'],
-    queryFn: () => getClientBalance(id!),
+    queryKey: ['client', id, 'balance', filterMode, fromDate, toDate],
+    queryFn: () =>
+      getClientBalance(id!, {
+        from: filterMode === 'custom' ? fromDate : undefined,
+        to: filterMode === 'custom' ? toDate : undefined,
+      }),
     enabled: !!id && showFinancials,
   })
   
@@ -169,6 +179,55 @@ export default function ClientDetail() {
       />
 
       {showFinancials && (
+        <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 space-y-4 max-w-md mb-6">
+          <div className="flex items-center justify-between">
+            <h3 className="font-bold text-gray-800 dark:text-gray-200">تصفية فترة الربح</h3>
+            <select
+              value={filterMode}
+              onChange={(e) => {
+                const mode = e.target.value as 'all' | 'custom'
+                setFilterMode(mode)
+                if (mode === 'all') {
+                  setFromDate('')
+                  setToDate('')
+                } else {
+                  setFromDate(localISODate())
+                  setToDate(localISODate())
+                }
+              }}
+              className="px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-sm font-medium focus:ring-2 focus:ring-primary-500 outline-none"
+            >
+              <option value="all">كل الأوقات</option>
+              <option value="custom">فترة مخصصة</option>
+            </select>
+          </div>
+
+          {filterMode === 'custom' && (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-gray-500 mb-1">من تاريخ</label>
+                <input
+                  type="date"
+                  value={fromDate}
+                  onChange={(e) => setFromDate(e.target.value)}
+                  className="w-full px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-sm focus:ring-2 focus:ring-primary-500 outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-gray-500 mb-1">إلى تاريخ</label>
+                <input
+                  type="date"
+                  value={toDate}
+                  onChange={(e) => setToDate(e.target.value)}
+                  className="w-full px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-sm focus:ring-2 focus:ring-primary-500 outline-none"
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {showFinancials && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
             <p className="text-sm text-gray-500 dark:text-gray-400">حساب العميل (إجمالي المسحوبات)</p>
@@ -196,11 +255,20 @@ export default function ClientDetail() {
               </Link>
             </div>
           </div>
-          <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-            <p className="text-sm text-gray-500 dark:text-gray-400">إجمالي الربح من العميل</p>
-            <p className="text-2xl font-bold mt-1 text-emerald-600 dark:text-emerald-400">
-              {formatCurrency(client.total_profit)}
-            </p>
+          <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 flex flex-col justify-between">
+            <div>
+              <p className="text-sm text-gray-500 dark:text-gray-400 font-medium">
+                {filterMode !== 'all' ? 'الربح للفترة المحددة' : 'إجمالي الربح من العميل'}
+              </p>
+              <p className="text-2xl font-bold mt-1 text-emerald-600 dark:text-emerald-400">
+                {formatCurrency(balanceData?.profit ?? client.total_profit ?? 0)}
+              </p>
+            </div>
+            {filterMode !== 'all' && (
+              <span className="text-[10px] text-gray-400 mt-2 font-medium">
+                من {fromDate || '—'} إلى {toDate || '—'}
+              </span>
+            )}
           </div>
         </div>
       )}

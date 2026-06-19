@@ -530,12 +530,15 @@ const handlers = {
     await db.deleteClient(id)
     send(res, 204)
   },
-  'GET /api/v1/clients/:id/balance': async (req, res, _body, { pathParts }) => {
+  'GET /api/v1/clients/:id/balance': async (req, res, _body, { pathParts, query }) => {
     if (!requireNotStaff(req, res)) return
     const id = parseInt(pathParts[1], 10)
     const c = await db.getClientById(id)
     if (!c) return send(res, 404, { message: 'العميل غير موجود' })
-    const result = await db.getClientBalance(id)
+    const from = query.from || undefined
+    const to = query.to || undefined
+    const cycleId = query.cycle_id ? parseInt(query.cycle_id, 10) : undefined
+    const result = await db.getClientBalance(id, { from, to, cycleId })
     send(res, 200, result)
   },
   'GET /api/v1/barns': async (req, res) => {
@@ -673,6 +676,17 @@ const handlers = {
     if (!Number.isFinite(cycleId)) return send(res, 400, { message: 'معرف الدورة غير صالح' })
     const result = await db.getAccountStatementForBarnCycle(cycleId)
     if (!result) return send(res, 404, { message: 'الدورة غير موجودة' })
+    send(res, 200, result)
+  },
+  'GET /api/v1/barns/:id/balance': async (req, res, _body, { pathParts, query }) => {
+    if (!requireNotStaff(req, res)) return
+    const id = parseInt(pathParts[1], 10)
+    const b = await db.getBarnById(id)
+    if (!b) return send(res, 404, { message: 'العنبر غير موجود' })
+    const from = query.from || undefined
+    const to = query.to || undefined
+    const cycleId = query.cycle_id ? parseInt(query.cycle_id, 10) : undefined
+    const result = await db.getBarnBalance(id, { from, to, cycleId })
     send(res, 200, result)
   },
   'GET /api/v1/barns/:id': async (req, res, _body, { pathParts }) => {

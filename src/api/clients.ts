@@ -29,8 +29,16 @@ export async function getClient(id: string): Promise<Client> {
   return api.get(`/clients/${id}`)
 }
 
-export async function getClientBalance(id: string): Promise<ClientBalance> {
-  return api.get(`/clients/${id}/balance`)
+export async function getClientBalance(
+  id: string,
+  params: { from?: string; to?: string; cycle_id?: number } = {}
+): Promise<ClientBalance> {
+  const q = new URLSearchParams()
+  if (params.from) q.set('from', params.from)
+  if (params.to) q.set('to', params.to)
+  if (params.cycle_id != null) q.set('cycle_id', String(params.cycle_id))
+  const qs = q.toString()
+  return api.get(`/clients/${id}/balance${qs ? `?${qs}` : ''}`)
 }
 
 export async function getClientBarns(clientId: string): Promise<Barn[]> {

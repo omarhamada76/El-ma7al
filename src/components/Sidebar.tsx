@@ -93,9 +93,9 @@ export default function Sidebar({ open = false, onClose }: SidebarProps) {
                 onClick={onClose}
                 className={({ isActive }) =>
                   cn(
-                    'flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 min-h-[44px] items-center group',
+                    'flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 min-h-[44px] items-center group outline-none focus-visible:ring-2 focus-visible:ring-primary-500/50 dark:focus-visible:ring-primary-400/50',
                     isActive
-                      ? 'bg-primary-50 dark:bg-primary-950/20 text-primary-700 dark:text-primary-300 shadow-sm border-r-4 border-primary-500'
+                      ? 'bg-primary-50/80 dark:bg-primary-950/40 text-primary-700 dark:text-primary-300 shadow-sm border-r-4 border-primary-500 dark:border-primary-400'
                       : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50/80 dark:hover:bg-gray-800/80 hover:translate-x-[-2px] hover:text-primary-600 dark:hover:text-primary-400'
                   )
                 }
@@ -112,9 +112,9 @@ export default function Sidebar({ open = false, onClose }: SidebarProps) {
                 onClick={onClose}
                 className={({ isActive }) =>
                   cn(
-                    'flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 min-h-[44px] items-center group',
+                    'flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 min-h-[44px] items-center group outline-none focus-visible:ring-2 focus-visible:ring-primary-500/50 dark:focus-visible:ring-primary-400/50',
                     isActive
-                      ? 'bg-primary-50 dark:bg-primary-950/20 text-primary-700 dark:text-primary-300 shadow-sm border-r-4 border-primary-500'
+                      ? 'bg-primary-50/80 dark:bg-primary-950/40 text-primary-700 dark:text-primary-300 shadow-sm border-r-4 border-primary-500 dark:border-primary-400'
                       : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50/80 dark:hover:bg-gray-800/80 hover:translate-x-[-2px] hover:text-primary-600 dark:hover:text-primary-400'
                   )
                 }
