@@ -2,10 +2,17 @@ import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Download, Share2, ArrowRight } from 'lucide-react'
-import { getClientAccountStatement, getBarnAccountStatement } from '@/api/accountStatement'
+import {
+  getClientAccountStatement,
+  getBarnAccountStatement,
+  getBarnBillingCycleAccountStatement,
+  getBarnStatementAfterCycle,
+} from '@/api/accountStatement'
 import { getClient, getClients, getClientBarns } from '@/api/clients'
+import { getBarnBillingCycles } from '@/api/barnBillingCycles'
 import AccountStatementTable from '@/components/AccountStatementTable'
 import { cn, formatCurrency, localISODate } from '@/lib/utils'
+import type { AccountStatement } from '@/types/api'
 import {
   createStatementPdfBlob,
   downloadStatementPdf,
@@ -13,6 +20,23 @@ import {
 } from '@/lib/accountStatementPdf'
 
 type BarnScope = 'all' | number
+
+function pdfPeriod(
+  statement: AccountStatement | undefined,
+  from: string,
+  to: string
+): { from: string; to: string } {
+  if (!statement) return { from, to }
+  if (statement.cycle) {
+    const f = statement.cycle.started_at.slice(0, 10)
+    const t = statement.cycle.ended_at ? statement.cycle.ended_at.slice(0, 10) : 'مفتوحة'
+    return { from: f, to: t }
+  }
+  if (statement.after_cycle) {
+    return { from: statement.after_cycle.from, to: statement.after_cycle.to }
+  }
+  return { from, to }
+}
 
 function SelectionArea({ children }: { children: ReactNode }) {
   return (
@@ -63,6 +87,10 @@ export default function ClientAccountStatement() {
   const [selectedClientId, setSelectedClientId] = useState('')
   const [barnScope, setBarnScope] = useState<BarnScope>('all')
 
+  const [stmtMode, setStmtMode] = useState<'custom' | 'cycle' | 'after'>('custom')
+  const [selectedCycleId, setSelectedCycleId] = useState<number | ''>('')
+  const [selectedAfterCycleId, setSelectedAfterCycleId] = useState<number | ''>('')
+
   const { data: clientsPayload } = useQuery({
     queryKey: ['clients', 'account-statement'],
     queryFn: () => getClients({ limit: 500 }),
@@ -93,16 +121,49 @@ export default function ClientAccountStatement() {
     if (barns.length === 0) setBarnScope('all')
   }, [barns.length, selectedClientId])
 
+  useEffect(() => {
+    setStmtMode('custom')
+    setSelectedCycleId('')
+    setSelectedAfterCycleId('')
+  }, [barnScope])
+
+  const { data: cyclesPayload } = useQuery({
+    queryKey: ['barn', barnScope, 'billing-cycles'],
+    queryFn: () => getBarnBillingCycles(String(barnScope)),
+    enabled: typeof barnScope === 'number',
+  })
+  const billingCycles = cyclesPayload?.data ?? []
+  const closedCycles = useMemo(() => billingCycles.filter((c) => c.ended_at != null), [billingCycles])
+
   const stmtEnabled =
     !!selectedClientId &&
     /^\d+$/.test(selectedClientId) &&
-    (barns.length === 0 || barnScope === 'all' || typeof barnScope === 'number')
+    (barnScope === 'all' ||
+      stmtMode === 'custom' ||
+      (stmtMode === 'cycle' && selectedCycleId !== '') ||
+      (stmtMode === 'after' && selectedAfterCycleId !== ''))
 
   const { data: statement, isLoading, isError, error } = useQuery({
-    queryKey: ['account-statement', 'client', selectedClientId, barnScope, from, to],
+    queryKey: [
+      'account-statement',
+      'client',
+      selectedClientId,
+      barnScope,
+      stmtMode,
+      from,
+      to,
+      selectedCycleId,
+      selectedAfterCycleId,
+    ],
     queryFn: async () => {
-      if (barns.length === 0 || barnScope === 'all') {
+      if (barnScope === 'all') {
         return getClientAccountStatement(selectedClientId, { from, to })
+      }
+      if (stmtMode === 'cycle' && selectedCycleId !== '') {
+        return getBarnBillingCycleAccountStatement(Number(selectedCycleId))
+      }
+      if (stmtMode === 'after' && selectedAfterCycleId !== '') {
+        return getBarnStatementAfterCycle(String(barnScope), Number(selectedAfterCycleId))
       }
       return getBarnAccountStatement(String(barnScope), { from, to })
     },
@@ -119,6 +180,8 @@ export default function ClientAccountStatement() {
     return `كشف حساب — ${client.name} — ${b?.name ?? ''}`
   }, [client, barns, barnScope])
 
+  const period = pdfPeriod(statement, from, to)
+
   const pdfFileLabel = useMemo(() => {
     if (!client) return 'عميل'
     if (barns.length === 0 || barnScope === 'all') return client.name
@@ -130,7 +193,7 @@ export default function ClientAccountStatement() {
     if (!statement || pdfBusy) return
     setPdfBusy(true)
     try {
-      const blob = await createStatementPdfBlob(pageTitle, from, to, statement)
+      const blob = await createStatementPdfBlob(pageTitle, period.from, period.to, statement)
       await downloadStatementPdf(blob, pdfFileLabel)
     } finally {
       setPdfBusy(false)
@@ -141,11 +204,11 @@ export default function ClientAccountStatement() {
     if (!statement || pdfBusy) return
     setPdfBusy(true)
     try {
-      const blob = await createStatementPdfBlob(pageTitle, from, to, statement)
+      const blob = await createStatementPdfBlob(pageTitle, period.from, period.to, statement)
       await shareStatementToWhatsApp(blob, pdfFileLabel, {
         phone: client?.phone,
-        from,
-        to,
+        from: period.from,
+        to: period.to,
       })
     } finally {
       setPdfBusy(false)
@@ -199,13 +262,13 @@ export default function ClientAccountStatement() {
       )}
 
       <SelectionArea>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
           <div>
             <label className="block text-sm font-medium mb-1 text-gray-700 dark:text-gray-300">العميل</label>
             <select
               value={selectedClientId}
               onChange={(e) => onClientChange(e.target.value)}
-              className="w-full max-w-full px-3 py-2.5 sm:py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-right text-base"
+              className="w-full max-w-full px-3 py-2.5 sm:py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-right text-base outline-none focus:ring-2 focus:ring-primary-500"
             >
               <option value="">— اختر عميلاً —</option>
               {clients.map((c) => (
@@ -225,7 +288,7 @@ export default function ClientAccountStatement() {
                   const v = e.target.value
                   setBarnScope(v === 'all' ? 'all' : Number(v))
                 }}
-                className="w-full max-w-full px-3 py-2.5 sm:py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-right text-base"
+                className="w-full max-w-full px-3 py-2.5 sm:py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-right text-base outline-none focus:ring-2 focus:ring-primary-500"
               >
                 <option value="all">إجمالي العميل (كل العنابر)</option>
                 {barns.map((b) => (
@@ -236,28 +299,94 @@ export default function ClientAccountStatement() {
               </select>
             </div>
           )}
+
+          {barnScope !== 'all' && (
+            <div>
+              <label className="block text-sm font-medium mb-1 text-gray-700 dark:text-gray-300">نوع التقرير</label>
+              <select
+                value={stmtMode}
+                onChange={(e) => setStmtMode(e.target.value as 'custom' | 'cycle' | 'after')}
+                className="w-full max-w-full px-3 py-2.5 sm:py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-right text-base outline-none focus:ring-2 focus:ring-primary-500"
+              >
+                <option value="custom">فترة حرّة (من — إلى)</option>
+                <option value="cycle">دورة محاسبية للعنبر</option>
+                <option value="after">بعد إغلاق دورة</option>
+              </select>
+            </div>
+          )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-          <div>
-            <label className="block text-sm font-medium mb-1 text-gray-700 dark:text-gray-300">من تاريخ</label>
-            <input
-              type="date"
-              value={from}
-              onChange={(e) => setFrom(e.target.value)}
-              className="w-full min-h-[44px] sm:min-h-0 px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-right text-base"
-            />
+        {(barnScope === 'all' || stmtMode === 'custom') && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+            <div>
+              <label className="block text-sm font-medium mb-1 text-gray-700 dark:text-gray-300">من تاريخ</label>
+              <input
+                type="date"
+                value={from}
+                onChange={(e) => setFrom(e.target.value)}
+                className="w-full min-h-[44px] sm:min-h-0 px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-right text-base outline-none focus:ring-2 focus:ring-primary-500"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1 text-gray-700 dark:text-gray-300">إلى تاريخ</label>
+              <input
+                type="date"
+                value={to}
+                onChange={(e) => setTo(e.target.value)}
+                className="w-full min-h-[44px] sm:min-h-0 px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-right text-base outline-none focus:ring-2 focus:ring-primary-500"
+              />
+            </div>
           </div>
-          <div>
-            <label className="block text-sm font-medium mb-1 text-gray-700 dark:text-gray-300">إلى تاريخ</label>
-            <input
-              type="date"
-              value={to}
-              onChange={(e) => setTo(e.target.value)}
-              className="w-full min-h-[44px] sm:min-h-0 px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-right text-base"
-            />
+        )}
+
+        {barnScope !== 'all' && stmtMode === 'cycle' && (
+          <div className="pt-1">
+            <label className="block text-sm font-medium mb-1 text-gray-700 dark:text-gray-300">الدورة المحاسبية للعنبر</label>
+            {billingCycles.length === 0 ? (
+              <div className="p-3 text-sm text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-900/40 rounded-lg border border-dashed border-gray-300 dark:border-gray-700">
+                لا يوجد دورات محاسبية مسجلة لهذا العنبر حالياً.
+              </div>
+            ) : (
+              <select
+                value={selectedCycleId === '' ? '' : String(selectedCycleId)}
+                onChange={(e) => setSelectedCycleId(e.target.value ? Number(e.target.value) : '')}
+                className="w-full px-3 py-2.5 sm:py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-right text-base outline-none focus:ring-2 focus:ring-primary-500"
+              >
+                <option value="">— اختر دورة —</option>
+                {billingCycles.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    دورة #{c.id} من {c.started_at.slice(0, 10)}
+                    {c.ended_at ? ` — ${c.ended_at.slice(0, 10)}` : ' (مفتوحة)'}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
-        </div>
+        )}
+
+        {barnScope !== 'all' && stmtMode === 'after' && (
+          <div className="pt-1">
+            <label className="block text-sm font-medium mb-1 text-gray-700 dark:text-gray-300">بعد إغلاق الدورة</label>
+            {closedCycles.length === 0 ? (
+              <div className="p-3 text-sm text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-900/40 rounded-lg border border-dashed border-gray-300 dark:border-gray-700">
+                لا يوجد دورات مغلقة لهذا العنبر.
+              </div>
+            ) : (
+              <select
+                value={selectedAfterCycleId === '' ? '' : String(selectedAfterCycleId)}
+                onChange={(e) => setSelectedAfterCycleId(e.target.value ? Number(e.target.value) : '')}
+                className="w-full px-3 py-2.5 sm:py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-right text-base outline-none focus:ring-2 focus:ring-primary-500"
+              >
+                <option value="">— اختر دورة مغلقة —</option>
+                {closedCycles.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    انتهت في {c.ended_at?.slice(0, 10)} (دورة #{c.id})
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        )}
       </SelectionArea>
 
       {statement && (
@@ -286,18 +415,30 @@ export default function ClientAccountStatement() {
         </>
       )}
 
-      <div
-        className={cn(
-          // Grows with table width so row/bg + hint stretch across full horizontal scroll (not viewport-only)
-          'block w-max min-w-full max-w-6xl mx-auto rounded-xl',
-          'border border-gray-200 dark:border-gray-700',
-          'bg-white dark:bg-gray-800',
-          'px-0 py-3 sm:px-4 sm:py-4 md:px-5 md:py-5',
-          'shadow-sm sm:ring-1 sm:ring-gray-950/[0.06] dark:sm:ring-white/10'
-        )}
-      >
-        <AccountStatementTable rows={statement?.rows ?? []} isLoading={isLoading} />
-      </div>
+      {!stmtEnabled ? (
+        <div className="p-8 text-center bg-gray-50 dark:bg-gray-800/40 border border-dashed border-gray-200 dark:border-gray-700 rounded-xl">
+          <p className="text-gray-500 dark:text-gray-400 text-sm">
+            {barnScope !== 'all' && stmtMode === 'cycle'
+              ? 'الرجاء اختيار الدورة المحاسبية من القائمة أعلاه لعرض كشف الحساب.'
+              : barnScope !== 'all' && stmtMode === 'after'
+              ? 'الرجاء اختيار الدورة المغلقة لعرض الحركات التالية لها.'
+              : 'الرجاء اختيار العميل لعرض كشف الحساب.'}
+          </p>
+        </div>
+      ) : (
+        <div
+          className={cn(
+            // Grows with table width so row/bg + hint stretch across full horizontal scroll (not viewport-only)
+            'block w-max min-w-full max-w-6xl mx-auto rounded-xl',
+            'border border-gray-200 dark:border-gray-700',
+            'bg-white dark:bg-gray-800',
+            'px-0 py-3 sm:px-4 sm:py-4 md:px-5 md:py-5',
+            'shadow-sm sm:ring-1 sm:ring-gray-950/[0.06] dark:sm:ring-white/10'
+          )}
+        >
+          <AccountStatementTable rows={statement?.rows ?? []} isLoading={isLoading} />
+        </div>
+      )}
     </div>
   )
 }

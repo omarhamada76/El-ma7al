@@ -1426,6 +1426,66 @@ Deno.serve(async (req) => {
       })
     }
 
+    const getBarnBalance = path.match(/^\/barns\/(\d+)\/balance$/)
+    if (method === 'GET' && getBarnBalance) {
+      await requireAuth(req)
+      const bid = Number(getBarnBalance[1])
+
+      const checkBarn = await query('select id from barns where id = $1 limit 1', [bid])
+      if (!checkBarn.rows?.[0]) {
+        return send(404, { message: 'العنبر غير موجود' })
+      }
+
+      const from = (url.searchParams.get('from') || '').trim() || undefined
+      const to = (url.searchParams.get('to') || '').trim() || undefined
+      const cycleId = url.searchParams.get('cycle_id') ? Number(url.searchParams.get('cycle_id')) : undefined
+
+      const out = await query(
+        `select
+           coalesce((select initial_debt from barns where id = $1), 0) as initial_debt,
+           coalesce((select sum(total_amount) from invoices where barn_id = $1 and coalesce(invoice_lifecycle,'active') != 'cancelled'), 0) as inv_total,
+           coalesce((select sum(case when coalesce(payment_method,'') in ('deferred', 'آجل', 'credit') then 0 else amount end) from payments where barn_id = $1), 0) as paid`,
+        [bid]
+      )
+      const row = out.rows?.[0]
+      const initialDebt = Number(row?.initial_debt ?? 0)
+      const invTotal = Number(row?.inv_total ?? 0)
+      const paid = Number(row?.paid ?? 0)
+      const totalAccount = initialDebt + invTotal
+
+      // Filtered profit query
+      const profitParams: unknown[] = [bid]
+      let profitSql = `
+        select coalesce(sum(profit_amount), 0)::float as profit
+        from invoices i
+        where i.barn_id = $1
+          and coalesce(i.invoice_lifecycle,'active') != 'cancelled'
+      `
+      let idx = 2
+      if (cycleId != null && Number.isFinite(cycleId)) {
+        profitSql += ` and i.barn_billing_cycle_id = $${idx++}`
+        profitParams.push(cycleId)
+      } else {
+        if (from) {
+          profitSql += ` and (i.created_at AT TIME ZONE 'Africa/Cairo')::date >= $${idx++}::date`
+          profitParams.push(from)
+        }
+        if (to) {
+          profitSql += ` and (i.created_at AT TIME ZONE 'Africa/Cairo')::date <= $${idx++}::date`
+          profitParams.push(to)
+        }
+      }
+      const profitRes = await query(profitSql, profitParams)
+      const profit = Number(profitRes.rows?.[0]?.profit ?? 0)
+
+      return send(200, {
+        total_account: totalAccount,
+        total_paid: paid,
+        balance: totalAccount - paid,
+        profit,
+      })
+    }
+
     const getBarn = path.match(/^\/barns\/(\d+)$/)
     if (method === 'GET' && getBarn) {
       await requireAuth(req)
@@ -3546,6 +3606,7 @@ Deno.serve(async (req) => {
         from: cycle.started_at ? toYmd(String(cycle.started_at)) : undefined,
         to: cycle.ended_at ? toYmd(String(cycle.ended_at)) : undefined,
       })
+      return send(200, { ...data, cycle })
     }
 
     if (method === 'GET' && path === '/backup/export') {
