@@ -9,6 +9,8 @@ import 'dotenv/config'
  */
 import pg from 'pg'
 import bcrypt from 'bcryptjs'
+import { createDebtReallocation, reallocationHistory, addReallocationsToStatement } from '../supabase/functions/api/debt_reallocation.js'
+import { addReturnsToStatement, getStatementReturns } from '../supabase/functions/api/statement_returns.js'
 
 const { Pool } = pg
 
@@ -29,6 +31,9 @@ const pool = new Pool({
   connectionTimeoutMillis: 5000,
 })
 export const dbPath = 'postgresql'
+
+export const reallocateBarnDebt = (id, body, actor) => createDebtReallocation((sql, args) => pool.query(sql, args), id, body, actor)
+export const getBarnReallocations = (id) => reallocationHistory((sql, args) => pool.query(sql, args), id)
 
 function nowIso() {
   return new Date().toISOString()
@@ -147,9 +152,111 @@ export async function deleteUser(id) {
 
 export async function getWarehouses() {
   const r = await pool.query(
-    'SELECT id, name_ar, name_en, is_active FROM warehouses WHERE is_active = true'
+    'SELECT id, name_ar, name_en, is_active FROM warehouses WHERE is_active = true ORDER BY id ASC'
   )
   return r.rows.map((x) => ({ ...x, is_active: !!x.is_active }))
+}
+
+export async function createWarehouse({ name_ar, name_en = null }) {
+  const nameAr = String(name_ar ?? '').trim()
+  const nameEn = String(name_en ?? '').trim() || null
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('warehouses:create'))")
+
+    const existing = await client.query(
+      'SELECT id, name_ar, name_en, is_active FROM warehouses WHERE LOWER(TRIM(name_ar)) = LOWER($1) LIMIT 1',
+      [nameAr]
+    )
+    if (existing.rows[0]) {
+      if (existing.rows[0].is_active) {
+        const err = new Error('يوجد مخزن نشط بهذا الاسم بالفعل')
+        err.status = 409
+        throw err
+      }
+      const restored = await client.query(
+        `UPDATE warehouses
+         SET is_active = true, name_en = COALESCE($2, name_en)
+         WHERE id = $1
+         RETURNING id, name_ar, name_en, is_active`,
+        [existing.rows[0].id, nameEn]
+      )
+      await client.query('COMMIT')
+      return { ...restored.rows[0], is_active: true }
+    }
+
+    const inserted = await client.query(
+      `INSERT INTO warehouses (id, name_ar, name_en, is_active)
+       SELECT COALESCE(MAX(id), 0) + 1, $1, $2, true FROM warehouses
+       RETURNING id, name_ar, name_en, is_active`,
+      [nameAr, nameEn]
+    )
+    await client.query('COMMIT')
+    return { ...inserted.rows[0], is_active: true }
+  } catch (err) {
+    await client.query('ROLLBACK')
+    throw err
+  } finally {
+    client.release()
+  }
+}
+
+export async function deactivateWarehouse(id) {
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    const warehouse = await client.query(
+      'SELECT id, name_ar, is_active FROM warehouses WHERE id = $1 FOR UPDATE',
+      [id]
+    )
+    if (!warehouse.rows[0] || !warehouse.rows[0].is_active) {
+      const err = new Error('المخزن غير موجود أو غير نشط')
+      err.status = 404
+      throw err
+    }
+
+    const activeCount = await client.query(
+      'SELECT COUNT(*)::int AS count FROM warehouses WHERE is_active = true'
+    )
+    if (Number(activeCount.rows[0]?.count ?? 0) <= 1) {
+      const err = new Error('لا يمكن حذف آخر مخزن نشط في النظام')
+      err.status = 409
+      throw err
+    }
+
+    const stock = await client.query(
+      `SELECT COALESCE(SUM(
+         CASE WHEN COALESCE(pb.unit_type, 'piece') = 'bulk'
+           THEN COALESCE(pb.kg_remaining, 0)
+           ELSE COALESCE(pb.quantity, 0)
+         END
+       ), 0)::numeric AS quantity
+       FROM product_batches pb
+       WHERE pb.warehouse_id = $1`,
+      [id]
+    )
+    if (Number(stock.rows[0]?.quantity ?? 0) > 0) {
+      const err = new Error('لا يمكن حذف مخزن يحتوي على رصيد. انقل المخزون أولاً ثم حاول مرة أخرى.')
+      err.status = 409
+      throw err
+    }
+
+    await client.query('UPDATE warehouses SET is_active = false WHERE id = $1', [id])
+    const replacement = await client.query(
+      'SELECT id FROM warehouses WHERE is_active = true ORDER BY id ASC LIMIT 1'
+    )
+    await client.query('COMMIT')
+    return {
+      deleted_id: Number(id),
+      replacement_id: Number(replacement.rows[0].id),
+    }
+  } catch (err) {
+    await client.query('ROLLBACK')
+    throw err
+  } finally {
+    client.release()
+  }
 }
 
 export async function getSetting(key) {
@@ -370,28 +477,17 @@ export async function getProducts(
 ) {
   const whOk = warehouseId != null && Number.isInteger(warehouseId)
 
-  let batchTotalQtySelect;
-  if (expiring) {
-    batchTotalQtySelect = `COALESCE(SUM(
-      CASE WHEN (
-        (pb.expiry_date IS NOT NULL AND pb.expiry_date != DATE '9999-12-31' AND pb.expiry_date >= CURRENT_DATE AND pb.expiry_date <= CURRENT_DATE + INTERVAL '90 days')
-        OR
-        ((pb.expiry_date IS NULL OR pb.expiry_date = DATE '9999-12-31') AND p.expiry_date IS NOT NULL AND p.expiry_date >= CURRENT_DATE AND p.expiry_date <= CURRENT_DATE + INTERVAL '90 days')
-      ) THEN (CASE WHEN pb.unit_type = 'bulk' THEN pb.kg_remaining ELSE pb.quantity END)
-      ELSE 0 END
-    ), 0) AS batch_total_quantity`;
-  } else if (expired) {
-    batchTotalQtySelect = `COALESCE(SUM(
-      CASE WHEN (
-        (pb.expiry_date IS NOT NULL AND pb.expiry_date != DATE '9999-12-31' AND pb.expiry_date < CURRENT_DATE)
-        OR
-        ((pb.expiry_date IS NULL OR pb.expiry_date = DATE '9999-12-31') AND p.expiry_date IS NOT NULL AND p.expiry_date < CURRENT_DATE)
-      ) THEN (CASE WHEN pb.unit_type = 'bulk' THEN pb.kg_remaining ELSE pb.quantity END)
-      ELSE 0 END
-    ), 0) AS batch_total_quantity`;
-  } else {
-    batchTotalQtySelect = `COALESCE(SUM(CASE WHEN pb.unit_type = 'bulk' THEN pb.kg_remaining ELSE pb.quantity END), 0) AS batch_total_quantity`;
-  }
+  const expiryDate = "COALESCE(NULLIF(pb.expiry_date, DATE '9999-12-31'), NULLIF(p.expiry_date, DATE '9999-12-31'))";
+  const matchesExpiry = (date) => expiring
+    ? `${date} BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '90 days'`
+    : `${date} < CURRENT_DATE`;
+  const expiryCondition = matchesExpiry(expiryDate);
+  const batchQuantity = "CASE WHEN pb.unit_type = 'bulk' THEN pb.kg_remaining ELSE pb.quantity END";
+  const batchTotalQtySelect = expiring || expired
+    ? `COALESCE(SUM(CASE WHEN ${expiryCondition} THEN (${batchQuantity}) ELSE 0 END), 0) AS batch_total_quantity,
+       MIN(CASE WHEN ${expiryCondition} AND (${batchQuantity}) > 0 THEN ${expiryDate} END) AS report_expiry_date`
+    : `COALESCE(SUM(${batchQuantity}), 0) AS batch_total_quantity,
+       MIN(CASE WHEN (${batchQuantity}) > 0 THEN ${expiryDate} END) AS report_expiry_date`;
 
   let stockSelect;
   if (whOk) {
@@ -525,6 +621,7 @@ export async function getProducts(
         p.image_url, p.notes, p.is_active, p.created_at, p.updated_at,
         ${stockSelect},
         ba.purchase_price_min, ba.purchase_price_max, ba.selling_price_min, ba.selling_price_max, ba.batch_total_quantity,
+        ${expiring || expired ? `COALESCE(ba.report_expiry_date, CASE WHEN ${matchesExpiry("p.expiry_date")} THEN p.expiry_date END)::text AS report_expiry_date` : 'ba.report_expiry_date::text AS report_expiry_date'},
         bgi.bulk_bag_count, bgi.bulk_open_bag_low
       FROM products p
       ${joins}
@@ -1526,6 +1623,8 @@ export async function getBarnsByClientId(clientId) {
   const r = await pool.query(
     `
       SELECT b.*,
+        COALESCE((SELECT SUM(GREATEST(delta,0)) FROM barn_debt_movements WHERE barn_id=b.id),0) AS reallocated_in,
+        COALESCE((SELECT SUM(GREATEST(-delta,0)) FROM barn_debt_movements WHERE barn_id=b.id),0) AS reallocated_out,
         COALESCE((SELECT SUM(total_amount) FROM invoices i WHERE i.barn_id = b.id AND COALESCE(i.invoice_lifecycle,'active') != 'cancelled'), 0) AS inv_total,
         COALESCE((SELECT SUM(CASE WHEN COALESCE(p.payment_method,'') IN ('deferred','آجل','credit') THEN 0 ELSE p.amount END) FROM payments p WHERE p.barn_id = b.id), 0) AS paid
       FROM barns b
@@ -1544,7 +1643,9 @@ export async function getBarnsByClientId(clientId) {
       ...barn,
       total_account: totalAccount,
       total_paid: paid,
-      balance: totalAccount - paid,
+      reallocated_in: Number(row.reallocated_in),
+      reallocated_out: Number(row.reallocated_out),
+      balance: totalAccount - paid + Number(row.reallocated_in) - Number(row.reallocated_out),
     }
   })
 }
@@ -1552,6 +1653,8 @@ export async function getBarnsByClientId(clientId) {
 export async function getBarnById(id) {
   const r = await pool.query(
     `SELECT b.*,
+        COALESCE((SELECT SUM(GREATEST(delta,0)) FROM barn_debt_movements WHERE barn_id=b.id),0) AS reallocated_in,
+        COALESCE((SELECT SUM(GREATEST(-delta,0)) FROM barn_debt_movements WHERE barn_id=b.id),0) AS reallocated_out,
        COALESCE((SELECT SUM(total_amount) FROM invoices i WHERE i.barn_id = b.id AND COALESCE(i.invoice_lifecycle,'active') != 'cancelled'), 0) AS inv_total,
        COALESCE((SELECT SUM(CASE WHEN COALESCE(p.payment_method,'') IN ('deferred','آجل','credit') THEN 0 ELSE p.amount END) FROM payments p WHERE p.barn_id = b.id), 0) AS paid
      FROM barns b
@@ -1571,7 +1674,9 @@ export async function getBarnById(id) {
     ...barn,
     total_account: totalAccount,
     total_paid: paid,
-    balance: totalAccount - paid,
+    reallocated_in: Number(row.reallocated_in),
+    reallocated_out: Number(row.reallocated_out),
+    balance: totalAccount - paid + Number(row.reallocated_in) - Number(row.reallocated_out),
   }
 }
 
@@ -1623,7 +1728,9 @@ export async function getBarnBalance(barnId, opts = {}) {
   return {
     total_account: totalAccount,
     total_paid: paid,
-    balance: totalAccount - paid,
+    balance: totalAccount - paid + b.reallocated_in - b.reallocated_out,
+    reallocated_in: b.reallocated_in,
+    reallocated_out: b.reallocated_out,
     profit,
   }
 }
@@ -1632,13 +1739,33 @@ export async function getBarnBalance(barnId, opts = {}) {
 export async function getAllBarns() {
   const r = await pool.query(
     `
-      SELECT b.*, c.display_name AS client_name
+      SELECT b.*,
+        c.name AS client_name,
+        COALESCE((SELECT SUM(GREATEST(delta,0)) FROM barn_debt_movements WHERE barn_id=b.id),0) AS reallocated_in,
+        COALESCE((SELECT SUM(GREATEST(-delta,0)) FROM barn_debt_movements WHERE barn_id=b.id),0) AS reallocated_out,
+        COALESCE((SELECT SUM(total_amount) FROM invoices i WHERE i.barn_id = b.id AND COALESCE(i.invoice_lifecycle,'active') != 'cancelled'), 0) AS inv_total,
+        COALESCE((SELECT SUM(CASE WHEN COALESCE(p.payment_method,'') IN ('deferred','آجل','credit') THEN 0 ELSE p.amount END) FROM payments p WHERE p.barn_id = b.id), 0) AS paid
       FROM barns b
       LEFT JOIN clients c ON c.id = b.client_id
       ORDER BY b.name ASC
     `
   )
-  return r.rows.map((row) => toBarn(row))
+  return r.rows.map((row) => {
+    const barn = toBarn(row)
+    const invTotal = Number(row.inv_total ?? 0)
+    const paid = Number(row.paid ?? 0)
+    const initialDebt = Number(barn.initial_debt ?? 0)
+    const totalAccount = initialDebt + invTotal
+    return {
+      ...barn,
+      client_name: row.client_name,
+      total_account: totalAccount,
+      total_paid: paid,
+      reallocated_in: Number(row.reallocated_in),
+      reallocated_out: Number(row.reallocated_out),
+      balance: totalAccount - paid + Number(row.reallocated_in) - Number(row.reallocated_out),
+    }
+  })
 }
 
 
@@ -1655,7 +1782,7 @@ export async function createBarn(clientId, data) {
 }
 
 export async function updateBarn(id, data) {
-  const allowed = ['name', 'initial_debt']
+  const allowed = ['name', 'initial_debt', 'archived_at']
   const sets = []
   const vals = []
   let i = 1
@@ -1693,7 +1820,6 @@ export async function getPayments(options = {}) {
   const params = []
   let paramIndex = 1
   let sql = `
-    SELECT p.*, c.name AS client_name, b.name AS barn_name
     FROM payments p
     LEFT JOIN clients c ON c.id = p.client_id
     LEFT JOIN barns b ON b.id = p.barn_id
@@ -1712,11 +1838,35 @@ export async function getPayments(options = {}) {
     params.push(paymentMethod)
   }
 
-  sql += ` ORDER BY p.id DESC LIMIT $${paramIndex++}`
-  params.push(Math.min(Number(limit) || 50, 200))
+  if (options?.search) {
+    const position = paramIndex++
+    sql += ` AND (
+      strpos(translate(lower(c.name), '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٪', '01234567890123456789%'), $${position}) > 0
+      OR strpos(translate(lower(b.name), '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٪', '01234567890123456789%'), $${position}) > 0
+      OR strpos(p.id::text, $${position}) > 0
+    )`
+    params.push(options.search)
+  }
+  if (options?.from) {
+    sql += ` AND p.payment_date >= $${paramIndex++}::date`
+    params.push(options.from)
+  }
+  if (options?.to) {
+    sql += ` AND p.payment_date <= $${paramIndex++}::date`
+    params.push(options.to)
+  }
 
-  const r = await pool.query(sql, params)
-  return r.rows
+  const paginated = options?.page != null
+  const count = paginated ? await pool.query(`SELECT count(*) AS total ${sql}`, params) : null
+  const order = paginated ? 'p.payment_date DESC, p.id DESC' : 'p.id DESC'
+  limit = Math.max(1, Math.min(Number(limit) || 50, 200))
+  const offset = (paginated ? options.page - 1 : 0) * limit
+  const r = await pool.query(
+    `SELECT p.*, c.name AS client_name, b.name AS barn_name ${sql}
+     ORDER BY ${order} LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`,
+    [...params, limit, offset],
+  )
+  return count ? { data: r.rows, total: Number(count.rows[0].total) } : r.rows
 }
 
 export async function createPayment(data) {
@@ -1725,25 +1875,42 @@ export async function createPayment(data) {
     throw new Error('لا يمكن تسجيل دفعة آجل من هنا — استخدم الفاتورة أو تسجيل المتبقي كآجل')
   }
   const paymentDate = data.payment_date || nowIso().slice(0, 10)
-  const r = await pool.query(
-    `
-      INSERT INTO payments
-      (client_id, barn_id, amount, payment_method, notes, payment_date, created_at, created_by, invoice_id, wallet_id)
-      VALUES ($1,$2,$3,$4,$5,$6,NOW(),NULL,$7,$8)
-      RETURNING *
-    `,
-    [
-      data.client_id,
-      data.barn_id ?? null,
-      data.amount ?? 0,
-      method,
-      data.notes ?? null,
-      paymentDate,
-      data.invoice_id ?? null,
-      data.wallet_id ?? null,
-    ]
-  )
-  return r.rows[0]
+
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    const row = await insertPaymentWithRouting(client, {
+      client_id: data.client_id,
+      barn_id: data.barn_id ?? null,
+      amount: data.amount ?? 0,
+      payment_method: method,
+      notes: data.notes ?? null,
+      payment_date: paymentDate,
+      invoice_id: data.invoice_id ?? null,
+      wallet_id: data.wallet_id ?? null,
+    })
+
+    if (method === 'discount') {
+      await client.query(
+        'UPDATE clients SET total_profit = GREATEST(0, COALESCE(total_profit, 0) - $1) WHERE id = $2',
+        [row.amount, row.client_id]
+      )
+      if (row.barn_id) {
+        await client.query(
+          'UPDATE barns SET total_profit = GREATEST(0, COALESCE(total_profit, 0) - $1) WHERE id = $2',
+          [row.amount, row.barn_id]
+        )
+      }
+    }
+
+    await client.query('COMMIT')
+    return row
+  } catch (e) {
+    await client.query('ROLLBACK')
+    throw e
+  } finally {
+    client.release()
+  }
 }
 
 export async function cancelPayment(id) {
@@ -1779,6 +1946,20 @@ export async function cancelPayment(id) {
     // Reverse any safe or wallet routing
     await reverseRoutedPaymentWithClient(client, payment, null)
 
+    // Revert discount effects on profits
+    if (payment.payment_method === 'discount') {
+      await client.query(
+        'UPDATE clients SET total_profit = COALESCE(total_profit, 0) + $1 WHERE id = $2',
+        [payment.amount, payment.client_id]
+      )
+      if (payment.barn_id) {
+        await client.query(
+          'UPDATE barns SET total_profit = COALESCE(total_profit, 0) + $1 WHERE id = $2',
+          [payment.amount, payment.barn_id]
+        )
+      }
+    }
+
     // Delete the payment record
     await client.query('DELETE FROM payments WHERE id = $1', [id])
 
@@ -1791,6 +1972,118 @@ export async function cancelPayment(id) {
     client.release()
   }
 }
+
+export async function updatePayment(id, data) {
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    const paymentRes = await client.query('SELECT * FROM payments WHERE id = $1', [id])
+    const oldPayment = paymentRes.rows[0]
+    if (!oldPayment) {
+      const err = new Error('الدفعة غير موجودة')
+      err.code = 'NOT_FOUND'
+      throw err
+    }
+
+    if (oldPayment.invoice_id) {
+      throw new Error('لا يمكن تعديل دفعة مرتبطة بفاتورة مباشرة. يجب تعديل الفاتورة نفسها.')
+    }
+
+    if (oldPayment.billing_cycle_id) {
+      const cycleRes = await client.query('SELECT ended_at FROM client_billing_cycles WHERE id = $1', [oldPayment.billing_cycle_id])
+      if (cycleRes.rows[0]?.ended_at) {
+        throw new Error('لا يمكن تعديل دفعة في دورة محاسبية مغلقة للعميل')
+      }
+    }
+
+    if (oldPayment.barn_billing_cycle_id) {
+      const barnCycleRes = await client.query('SELECT ended_at FROM barn_billing_cycles WHERE id = $1', [oldPayment.barn_billing_cycle_id])
+      if (barnCycleRes.rows[0]?.ended_at) {
+        throw new Error('لا يمكن تعديل دفعة في دورة محاسبية مغلقة للعنبر')
+      }
+    }
+
+    // Reverse old routing (e.g. removes safe transactions or wallet entries)
+    await reverseRoutedPaymentWithClient(client, oldPayment, null)
+
+    // Reverse old profit adjustment if it was a discount
+    if (oldPayment.payment_method === 'discount') {
+      await client.query(
+        'UPDATE clients SET total_profit = COALESCE(total_profit, 0) + $1 WHERE id = $2',
+        [oldPayment.amount, oldPayment.client_id]
+      )
+      if (oldPayment.barn_id) {
+        await client.query(
+          'UPDATE barns SET total_profit = COALESCE(total_profit, 0) + $1 WHERE id = $2',
+          [oldPayment.amount, oldPayment.barn_id]
+        )
+      }
+    }
+
+    // Determine new field values
+    const client_id = data.client_id !== undefined ? Number(data.client_id) : oldPayment.client_id
+    const barn_id = data.barn_id !== undefined ? (data.barn_id === '' || data.barn_id === null ? null : Number(data.barn_id)) : oldPayment.barn_id
+    const amount = data.amount !== undefined ? Number(data.amount) : oldPayment.amount
+    const payment_method = data.payment_method !== undefined ? data.payment_method : oldPayment.payment_method
+    const notes = data.notes !== undefined ? data.notes : oldPayment.notes
+    const payment_date = data.payment_date !== undefined ? data.payment_date.slice(0, 10) : oldPayment.payment_date
+    const wallet_id = data.wallet_id !== undefined ? (data.wallet_id === '' || data.wallet_id === null ? null : Number(data.wallet_id)) : oldPayment.wallet_id
+
+    // Check if new client or barn billing cycle is open
+    let billingCycleId = oldPayment.billing_cycle_id
+    if (client_id !== oldPayment.client_id) {
+      const oc = await client.query('SELECT id FROM client_billing_cycles WHERE client_id = $1 AND ended_at IS NULL ORDER BY id DESC LIMIT 1', [client_id])
+      billingCycleId = oc.rows[0]?.id ?? null
+    }
+
+    let barnBillingCycleId = oldPayment.barn_billing_cycle_id
+    if (barn_id !== oldPayment.barn_id) {
+      if (barn_id) {
+        const ob = await client.query('SELECT id FROM barn_billing_cycles WHERE barn_id = $1 AND ended_at IS NULL ORDER BY id DESC LIMIT 1', [barn_id])
+        barnBillingCycleId = ob.rows[0]?.id ?? null
+      } else {
+        barnBillingCycleId = null
+      }
+    }
+
+    const updatedRes = await client.query(
+      `
+        UPDATE payments
+        SET client_id = $1, barn_id = $2, amount = $3, payment_method = $4, notes = $5, payment_date = $6, wallet_id = $7, billing_cycle_id = $8, barn_billing_cycle_id = $9, updated_at = NOW()
+        WHERE id = $10
+        RETURNING *
+      `,
+      [client_id, barn_id, amount, payment_method, notes, payment_date, wallet_id, billingCycleId, barnBillingCycleId, id]
+    )
+    const updatedPayment = updatedRes.rows[0]
+
+    // Route updated payment
+    await routePaymentWithClient(client, updatedPayment)
+
+    // Adjust new profit if it is a discount
+    if (updatedPayment.payment_method === 'discount') {
+      await client.query(
+        'UPDATE clients SET total_profit = GREATEST(0, COALESCE(total_profit, 0) - $1) WHERE id = $2',
+        [updatedPayment.amount, updatedPayment.client_id]
+      )
+      if (updatedPayment.barn_id) {
+        await client.query(
+          'UPDATE barns SET total_profit = GREATEST(0, COALESCE(total_profit, 0) - $1) WHERE id = $2',
+          [updatedPayment.amount, updatedPayment.barn_id]
+        )
+      }
+    }
+
+    await client.query('COMMIT')
+    return updatedPayment
+  } catch (e) {
+    await client.query('ROLLBACK')
+    throw e
+  } finally {
+    client.release()
+  }
+}
+
 
 export async function getSafeTransactions(limit = 50) {
   const r = await pool.query('SELECT * FROM safe_transactions ORDER BY id DESC LIMIT $1', [
@@ -2246,13 +2539,14 @@ async function attachInvoiceItems(q, invoices) {
   if (!invoices.length) return
   const ids = invoices.map((i) => i.id)
   const rows = await q.query(
-    'SELECT invoice_id, product_name, quantity, total_price FROM invoice_items WHERE invoice_id = ANY($1)',
+    'SELECT id, invoice_id, product_name, quantity, total_price FROM invoice_items WHERE invoice_id = ANY($1)',
     [ids]
   )
   const byInvoice = new Map()
   for (const it of rows.rows) {
     if (!byInvoice.has(it.invoice_id)) byInvoice.set(it.invoice_id, [])
     byInvoice.get(it.invoice_id).push({
+      id: it.id,
       product_name: it.product_name,
       quantity: it.quantity,
       total_price: it.total_price,
@@ -2434,7 +2728,7 @@ export async function getAccountStatementClient(clientId, from, to) {
   const netBefore =
     beforeInvoices.rows.reduce((a, i) => a + Number(i.total_amount || 0), 0) -
     beforePayments.rows.reduce((a, p) => a + (paymentAmountTowardArJs(p) ? Number(p.amount || 0) : 0), 0)
-  const opening = initialDebt + netBefore
+  const opening = initialDebt + (fromD ? netBefore : 0)
 
   const invRows = await pool.query(
     `
@@ -2462,7 +2756,10 @@ export async function getAccountStatementClient(clientId, from, to) {
     [clientId, fromD, toD]
   )
   const { rows, closingBalance } = buildAccountStatementRows(opening, invoices, payRows.rows)
-  return { opening_balance: opening, closing_balance: closingBalance, rows }
+  const scope = { clientId, from: fromD, to: toD }
+  const query = (sql, args) => pool.query(sql, args)
+  const statement = await addReallocationsToStatement(query, { opening_balance: opening, closing_balance: closingBalance, rows }, scope)
+  return addReturnsToStatement(statement, await getStatementReturns(query, scope), scope)
 }
 
 export async function getAccountStatementBarn(barnId, from, to) {
@@ -2492,7 +2789,7 @@ export async function getAccountStatementBarn(barnId, from, to) {
   const netBefore =
     beforeInvoices.rows.reduce((a, i) => a + Number(i.total_amount || 0), 0) -
     beforePayments.rows.reduce((a, p) => a + (paymentAmountTowardArJs(p) ? Number(p.amount || 0) : 0), 0)
-  const opening = initialDebt + netBefore
+  const opening = initialDebt + (fromD ? netBefore : 0)
   const invRows = await pool.query(
     `
       SELECT i.id, i.total_amount, i.paid_amount, i.remaining_amount, i.status, i.created_at, b.name AS barn_name
@@ -2519,7 +2816,10 @@ export async function getAccountStatementBarn(barnId, from, to) {
     [barnId, fromD, toD]
   )
   const { rows, closingBalance } = buildAccountStatementRows(opening, invoices, payRows.rows)
-  return { opening_balance: opening, closing_balance: closingBalance, rows }
+  const scope = { barnId, from: fromD, to: toD }
+  const query = (sql, args) => pool.query(sql, args)
+  const statement = await addReallocationsToStatement(query, { opening_balance: opening, closing_balance: closingBalance, rows }, scope)
+  return addReturnsToStatement(statement, await getStatementReturns(query, scope), scope)
 }
 
 export async function getClientBillingCycles(clientId) {
@@ -2608,10 +2908,11 @@ export async function getAccountStatementForCycle(cycleId) {
   const { rows, closingBalance } = buildAccountStatementRows(opening, invoices, payRows.rows)
   const fromLabel = normalizeStmtDate(cycle.started_at) || cycle.started_at
   const toLabel = cycle.ended_at ? normalizeStmtDate(cycle.ended_at) || cycle.ended_at : 'مفتوحة'
+  const returns = await getStatementReturns((sql, args) => pool.query(sql, args), {
+    clientId: cycle.client_id,
+  })
   return {
-    opening_balance: opening,
-    closing_balance: closingBalance,
-    rows,
+    ...addReturnsToStatement({ opening_balance: opening, closing_balance: closingBalance, rows }, returns, { from: normalizeStmtDate(cycle.started_at), to: normalizeStmtDate(cycle.ended_at), openingIncludesNetInvoices: false }),
     cycle: {
       id: cycle.id,
       client_id: cycle.client_id,
@@ -2649,43 +2950,13 @@ export async function getOpenBarnBillingCycle(barnId) {
   return r.rows[0] ?? null
 }
 
-export async function startBarnBillingCycle(barnId, { started_at, carry_in } = {}) {
-  const ex = await getOpenBarnBillingCycle(barnId)
-  if (ex) throw new Error('يوجد دورة محاسبية مفتوحة لهذا العنبر')
-  const b = await getBarnById(barnId)
-  if (!b) throw new Error('العنبر غير موجود')
-  const start = normalizeStmtDate(started_at) || nowIso().slice(0, 10)
-  let carry = carry_in
-  if (carry === undefined || carry === null) carry = 0
-  else carry = Number(carry) || 0
-  const ins = await pool.query(
-    `
-      INSERT INTO barn_billing_cycles (barn_id, started_at, ended_at, carry_in, created_at)
-      VALUES ($1, $2::date, NULL, $3, NOW())
-      RETURNING *
-    `,
-    [barnId, start, carry]
-  )
-  return ins.rows[0]
+async function changeBarnCycle(barnId, action, body) {
+  const result = await pool.query('select change_barn_billing_cycle($1,$2,$3::jsonb) as result', [barnId, action, JSON.stringify(body)])
+  return result.rows[0].result
 }
-
-export async function endBarnBillingCycle(barnId, { ended_at } = {}) {
-  const cycle = await getOpenBarnBillingCycle(barnId)
-  if (!cycle) throw new Error('لا توجد دورة محاسبية مفتوحة')
-  const end = normalizeStmtDate(ended_at) || nowIso().slice(0, 10)
-  const stmt = await getAccountStatementForBarnCycle(cycle.id)
-  const closing = Number(stmt?.closing_balance ?? 0)
-  const upd = await pool.query(
-    `
-      UPDATE barn_billing_cycles
-      SET ended_at = $1::date, carryover_out = $2, closed_at = NOW()
-      WHERE id = $3
-      RETURNING *
-    `,
-    [end, closing, cycle.id]
-  )
-  return upd.rows[0]
-}
+export const startBarnBillingCycle = (barnId, body = {}) => changeBarnCycle(barnId, 'start', body)
+export const endBarnBillingCycle = (barnId, body = {}) => changeBarnCycle(barnId, 'end', body)
+export const closeAndStartBarnBillingCycle = (barnId, body = {}) => changeBarnCycle(barnId, 'close-and-start', body)
 
 export async function getAccountStatementForBarnCycle(cycleId) {
   const cycle = await pool
@@ -2719,10 +2990,13 @@ export async function getAccountStatementForBarnCycle(cycleId) {
   const { rows, closingBalance } = buildAccountStatementRows(opening, invoices, payRows.rows)
   const fromLabel = normalizeStmtDate(cycle.started_at) || cycle.started_at
   const toLabel = cycle.ended_at ? normalizeStmtDate(cycle.ended_at) || cycle.ended_at : 'مفتوحة'
+  const enriched = await addReallocationsToStatement((sql,args) => pool.query(sql,args),
+    { opening_balance: opening, closing_balance: closingBalance, rows }, { barnId: cycle.barn_id, cycleId })
+  const returns = await getStatementReturns((sql, args) => pool.query(sql, args), {
+    barnId: cycle.barn_id,
+  })
   return {
-    opening_balance: opening,
-    closing_balance: closingBalance,
-    rows,
+    ...addReturnsToStatement(enriched, returns, { from: normalizeStmtDate(cycle.started_at), to: normalizeStmtDate(cycle.ended_at), openingIncludesNetInvoices: false }),
     cycle: {
       id: cycle.id,
       barn_id: cycle.barn_id,
@@ -2863,11 +3137,10 @@ export async function getDailyInvoiceTotalsForRange(fromIso, toIso) {
  */
 export async function getInvoices(limitOrOpts = 50) {
   const opts = typeof limitOrOpts === 'number' ? { limit: limitOrOpts } : limitOrOpts || {}
-  const limit = Math.min(Number(opts.limit) || 50, 200)
+  const limit = Math.max(1, Math.min(Number(opts.limit) || 50, 200))
   const params = []
   let i = 1
   let sql = `
-      SELECT invoices.*, b.name AS barn_name
       FROM invoices
       LEFT JOIN barns b ON b.id = invoices.barn_id
       WHERE COALESCE(invoices.invoice_lifecycle, 'active') != 'cancelled'
@@ -2905,19 +3178,23 @@ export async function getInvoices(limitOrOpts = 50) {
     params.push(Number(opts.barn_id))
   }
   if (opts.search) {
-    sql += ` AND (b.name ILIKE $${i} OR invoices.customer_name ILIKE $${i} OR CAST(invoices.id AS text) ILIKE $${i})`
+    sql += ` AND (translate(b.name, '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٪', '01234567890123456789%') ILIKE $${i} OR translate(invoices.customer_name, '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٪', '01234567890123456789%') ILIKE $${i} OR CAST(invoices.id AS text) ILIKE $${i})`
     params.push(`%${opts.search}%`)
     i++
   }
-  sql += ` ORDER BY invoices.id DESC LIMIT $${i}`
-  params.push(limit)
-  const r = await pool.query(sql, params)
+  const count = opts.page != null ? await pool.query(`SELECT count(*) AS total ${sql}`, params) : null
+  const offset = (opts.page ? opts.page - 1 : 0) * limit
+  const r = await pool.query(
+    `SELECT invoices.*, b.name AS barn_name ${sql}
+     ORDER BY invoices.id DESC LIMIT $${i} OFFSET $${i + 1}`,
+    [...params, limit, offset],
+  )
   const out = []
   for (const inv of r.rows) {
     const items = await pool.query('SELECT * FROM invoice_items WHERE invoice_id = $1', [inv.id])
     out.push({ ...inv, items: items.rows })
   }
-  return out
+  return count ? { data: out, total: Number(count.rows[0].total) } : out
 }
 
 export async function getInvoiceById(id) {
@@ -2960,7 +3237,7 @@ export async function getInvoiceById(id) {
         CASE
           WHEN inv.barn_id IS NULL THEN NULL
           ELSE (
-            COALESCE((SELECT br.initial_debt FROM barns br WHERE br.id = inv.barn_id), 0) +
+            COALESCE((SELECT br.initial_debt FROM barns br WHERE br.id = inv.barn_id), 0) + barn_reallocation_net(inv.barn_id, inv.created_at) +
             COALESCE((
               SELECT SUM(i2.total_amount) FROM invoices i2
               WHERE i2.barn_id = inv.barn_id
@@ -2980,7 +3257,7 @@ export async function getInvoiceById(id) {
         CASE
           WHEN inv.barn_id IS NULL THEN NULL
           ELSE (
-            COALESCE((SELECT br.initial_debt FROM barns br WHERE br.id = inv.barn_id), 0) +
+            COALESCE((SELECT br.initial_debt FROM barns br WHERE br.id = inv.barn_id), 0) + barn_reallocation_net(inv.barn_id, inv.created_at) +
             COALESCE((
               SELECT SUM(i2.total_amount) FROM invoices i2
               WHERE i2.barn_id = inv.barn_id
@@ -3098,7 +3375,7 @@ export async function getPaymentById(id) {
         CASE
           WHEN COALESCE(p.barn_id, pinv.barn_id) IS NULL THEN NULL
           ELSE (
-            COALESCE((SELECT br.initial_debt FROM barns br WHERE br.id = COALESCE(p.barn_id, pinv.barn_id)), 0) +
+            COALESCE((SELECT br.initial_debt FROM barns br WHERE br.id = COALESCE(p.barn_id, pinv.barn_id)), 0) + barn_reallocation_net(coalesce(p.barn_id, pinv.barn_id), coalesce(p.created_at, p.payment_date::timestamptz)) +
             COALESCE((
               SELECT SUM(i.total_amount) FROM invoices i
               WHERE i.barn_id = COALESCE(p.barn_id, pinv.barn_id)
@@ -3125,7 +3402,7 @@ export async function getPaymentById(id) {
           WHEN COALESCE(p.barn_id, pinv.barn_id) IS NULL THEN NULL
           WHEN COALESCE(p.payment_method, '') IN ('deferred', 'آجل', 'credit') THEN
             (
-              COALESCE((SELECT br.initial_debt FROM barns br WHERE br.id = COALESCE(p.barn_id, pinv.barn_id)), 0) +
+              COALESCE((SELECT br.initial_debt FROM barns br WHERE br.id = COALESCE(p.barn_id, pinv.barn_id)), 0) + barn_reallocation_net(coalesce(p.barn_id, pinv.barn_id), coalesce(p.created_at, p.payment_date::timestamptz)) +
               COALESCE((
                 SELECT SUM(i.total_amount) FROM invoices i
                 WHERE i.barn_id = COALESCE(p.barn_id, pinv.barn_id)
@@ -3147,7 +3424,7 @@ export async function getPaymentById(id) {
             )::float8
           ELSE
             (
-              COALESCE((SELECT br.initial_debt FROM barns br WHERE br.id = COALESCE(p.barn_id, pinv.barn_id)), 0) +
+              COALESCE((SELECT br.initial_debt FROM barns br WHERE br.id = COALESCE(p.barn_id, pinv.barn_id)), 0) + barn_reallocation_net(coalesce(p.barn_id, pinv.barn_id), coalesce(p.created_at, p.payment_date::timestamptz)) +
               COALESCE((
                 SELECT SUM(i.total_amount) FROM invoices i
                 WHERE i.barn_id = COALESCE(p.barn_id, pinv.barn_id)
@@ -4007,6 +4284,19 @@ async function routePaymentWithClient(q, paymentRow) {
 
 async function insertPaymentWithRouting(q, payload) {
   const paymentDate = payload.payment_date || nowIso().slice(0, 10)
+
+  let billingCycleId = payload.billing_cycle_id ?? null
+  if (!billingCycleId && payload.client_id) {
+    const oc = await q.query('SELECT id FROM client_billing_cycles WHERE client_id = $1 AND ended_at IS NULL ORDER BY id DESC LIMIT 1', [payload.client_id])
+    billingCycleId = oc.rows[0]?.id ?? null
+  }
+
+  let barnBillingCycleId = payload.barn_billing_cycle_id ?? null
+  if (!barnBillingCycleId && payload.barn_id) {
+    const ob = await q.query('SELECT id FROM barn_billing_cycles WHERE barn_id = $1 AND ended_at IS NULL ORDER BY id DESC LIMIT 1', [payload.barn_id])
+    barnBillingCycleId = ob.rows[0]?.id ?? null
+  }
+
   const ins = await q.query(
     `
       INSERT INTO payments
@@ -4021,8 +4311,8 @@ async function insertPaymentWithRouting(q, payload) {
       payload.payment_method || 'cash',
       payload.notes ?? null,
       paymentDate,
-      payload.billing_cycle_id ?? null,
-      payload.barn_billing_cycle_id ?? null,
+      billingCycleId,
+      barnBillingCycleId,
       payload.invoice_id ?? null,
       payload.wallet_id ?? null,
       payload.settled_at ?? null,
@@ -4037,6 +4327,12 @@ export async function createInvoice(data) {
   const client = await pool.connect()
   try {
     await client.query('BEGIN')
+    if (data.barn_id) {
+      const barn = await client.query('SELECT archived_at FROM barns WHERE id = $1 FOR NO KEY UPDATE', [data.barn_id])
+      if (barn.rows[0]?.archived_at) {
+        throw Object.assign(new Error('العنبر مؤرشف. اختر عنبراً نشطاً.'), { status: 409 })
+      }
+    }
     const t = nowIso()
     const items = Array.isArray(data.items) ? data.items : []
     const subtotal = items.reduce((a, i) => a + Number(i.total_price || 0), 0)
@@ -5001,6 +5297,8 @@ export async function exportAllData() {
     'inventory_transfer_items',
     'client_billing_cycles',
     'barn_billing_cycles',
+    'barn_debt_reallocations',
+    'barn_debt_reallocation_lines',
     'invoices',
     'invoice_items',
     'payments',
@@ -5025,4 +5323,3 @@ export async function exportAllData() {
   }
   return data
 }
-

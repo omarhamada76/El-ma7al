@@ -29,7 +29,7 @@ export async function createBarn(
   return api.post(`/clients/${clientId}/barns`, body)
 }
 
-export async function updateBarn(id: string, body: Partial<Barn>): Promise<Barn> {
+export async function updateBarn(id: string, body: Partial<Pick<Barn, 'name' | 'initial_debt'>> & { archived?: boolean }): Promise<Barn> {
   return api.patch(`/barns/${id}`, body)
 }
 

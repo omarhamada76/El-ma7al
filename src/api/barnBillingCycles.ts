@@ -21,3 +21,10 @@ export async function endBarnBillingCycle(
 ): Promise<BarnBillingCycle> {
   return api.post(`/barns/${barnId}/billing-cycles/end`, body ?? {})
 }
+
+export async function closeAndStartBarnBillingCycle(
+  barnId: string,
+  body?: { ended_at?: string; new_started_at?: string }
+): Promise<{ closed_cycle: BarnBillingCycle; new_cycle: BarnBillingCycle }> {
+  return api.post(`/barns/${barnId}/billing-cycles/close-and-start`, body ?? {})
+}

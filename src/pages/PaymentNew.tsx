@@ -1,23 +1,26 @@
 import { useState, useEffect, useRef } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams, useParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { getClients, getClientBarns, getClientBalance } from '@/api/clients'
-import { createPayment } from '@/api/payments'
+import { createPayment, updatePayment, getPayment } from '@/api/payments'
 import { cn, formatCurrency } from '@/lib/utils'
 import FeedbackBanner from '@/components/FeedbackBanner'
 import SuccessOverlay from '@/components/SuccessOverlay'
 import ClientSearchCombobox from '@/components/ClientSearchCombobox'
-import { Wallet, Building2 } from 'lucide-react'
+import { Wallet, Building2, Loader2 } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth'
 import { canViewFinancials } from '@/lib/roles'
 
 export default function PaymentNew() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
+  const { id: editId } = useParams<{ id?: string }>()
+  const isEditMode = !!editId
   const queryClient = useQueryClient()
   const role = useAuthStore((s) => s.user?.role)
   const showFinancials = canViewFinancials(role)
   const presetFromUrlAppliedRef = useRef(false)
+  const editPrefillAppliedRef = useRef(false)
   const lastSelectedClientId = useRef('')
   const [clientId, setClientId] = useState('')
   const [barnId, setBarnId] = useState('')
@@ -30,11 +33,35 @@ export default function PaymentNew() {
   const [error, setError] = useState('')
   const [paymentSuccess, setPaymentSuccess] = useState(false)
 
+  // ── Fetch existing payment when in edit mode ──
+  const { data: existingPayment, isLoading: loadingExisting, isError: existingError } = useQuery({
+    queryKey: ['payment', editId],
+    queryFn: () => getPayment(editId!),
+    enabled: isEditMode && !!editId,
+  })
+
   const { data: clientsData } = useQuery({
     queryKey: ['clients', 'list'],
     queryFn: () => getClients({ limit: 300 }),
   })
   const clients = clientsData?.data ?? []
+
+  // Pre-fill form from existing payment
+  useEffect(() => {
+    if (!isEditMode || !existingPayment || editPrefillAppliedRef.current) return
+    if (clientsData === undefined) return // wait for clients to load
+
+    editPrefillAppliedRef.current = true
+    const method = existingPayment.payment_method
+    setClientId(String(existingPayment.client_id))
+    lastSelectedClientId.current = String(existingPayment.client_id)
+    setBarnId(existingPayment.barn_id != null ? String(existingPayment.barn_id) : '')
+    setAmount(Number(existingPayment.amount) || 0)
+    setPaymentMethod(method === 'discount' ? 'discount' : 'cash')
+    setPaymentDate(existingPayment.payment_date?.slice(0, 10) ?? new Date().toISOString().slice(0, 10))
+    setNotes(existingPayment.notes ?? '')
+  }, [isEditMode, existingPayment, clientsData])
+
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       if (amount > 0 || clientId) {
@@ -46,11 +73,13 @@ export default function PaymentNew() {
     return () => window.removeEventListener('beforeunload', handleBeforeUnload)
   }, [amount, clientId])
 
+  // Only apply URL presets in "new" mode
   useEffect(() => {
+    if (isEditMode) return
     if (presetFromUrlAppliedRef.current) return
     const cid = searchParams.get('client_id')?.trim() ?? ''
     const method = searchParams.get('method')?.trim()
-    
+
     if (method === 'discount') {
       setPaymentMethod('discount')
     }
@@ -58,13 +87,13 @@ export default function PaymentNew() {
     if (!cid || !/^\d+$/.test(cid)) return
     if (clientsData === undefined) return
     if (!clients.some((c) => String(c.id) === cid)) return
-    
+
     presetFromUrlAppliedRef.current = true
     setClientId(cid)
     lastSelectedClientId.current = cid
     setBarnId('')
     setSearchParams({}, { replace: true })
-  }, [searchParams, clients, clientsData, setSearchParams])
+  }, [isEditMode, searchParams, clients, clientsData, setSearchParams])
 
   const { data: barns = [] } = useQuery({
     queryKey: ['client', clientId, 'barns'],
@@ -101,6 +130,31 @@ export default function PaymentNew() {
     },
   })
 
+  const updateMutation = useMutation({
+    mutationFn: (body: Parameters<typeof updatePayment>[1]) => updatePayment(editId!, body),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['payments'] })
+      queryClient.invalidateQueries({ queryKey: ['payment', editId] })
+      queryClient.invalidateQueries({ queryKey: ['clients'] })
+      if (clientId) {
+        queryClient.invalidateQueries({ queryKey: ['client', clientId] })
+      }
+      if (existingPayment?.client_id && String(existingPayment.client_id) !== clientId) {
+        queryClient.invalidateQueries({ queryKey: ['client', String(existingPayment.client_id)] })
+      }
+      queryClient.invalidateQueries({ queryKey: ['safe'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+      queryClient.invalidateQueries({ queryKey: ['reports'] })
+      setError('')
+      setPaymentSuccess(true)
+    },
+    onError: (err) => {
+      setError(err instanceof Error ? err.message : 'تعذر تعديل السداد')
+    },
+  })
+
+  const isMutating = createMutation.isPending || updateMutation.isPending
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
@@ -108,19 +162,28 @@ export default function PaymentNew() {
       setError('اختر العميل')
       return
     }
-    // Barn is now optional for general discounts/payments
     if (amount <= 0) {
       setError('المبلغ يجب أن يكون أكبر من صفر')
       return
     }
-    createMutation.mutate({
+
+    const payload = {
       client_id: Number(clientId),
       barn_id: barnId ? Number(barnId) : null,
       amount: Math.round(amount),
       payment_method: paymentMethod,
-      payment_date: new Date(payment_date).toISOString(),
+      payment_date: payment_date,
       notes: notes.trim() || undefined,
-    })
+    }
+
+    if (isEditMode) {
+      updateMutation.mutate(payload)
+    } else {
+      createMutation.mutate({
+        ...payload,
+        payment_date: new Date(payment_date).toISOString(),
+      })
+    }
   }
 
   const handleClientChange = (id: string) => {
@@ -129,16 +192,67 @@ export default function PaymentNew() {
     setBarnId('')
   }
 
+  // ── Loading/error states for edit mode ──
+  if (isEditMode && loadingExisting) {
+    return (
+      <div className="mx-auto w-full max-w-3xl py-16 flex justify-center" dir="rtl">
+        <Loader2 className="w-8 h-8 animate-spin text-primary-500" />
+      </div>
+    )
+  }
+
+  if (isEditMode && (existingError || (!loadingExisting && !existingPayment))) {
+    return (
+      <div className="mx-auto w-full max-w-3xl space-y-4" dir="rtl">
+        <p className="text-red-600 dark:text-red-400">تعذر تحميل بيانات السداد</p>
+        <button
+          type="button"
+          onClick={() => navigate('/payments')}
+          className="text-primary-600 dark:text-primary-400 hover:underline"
+        >
+          العودة إلى سجل السداد
+        </button>
+      </div>
+    )
+  }
+
+  // Block editing invoice-linked payments
+  if (isEditMode && existingPayment?.invoice_id != null) {
+    return (
+      <div className="mx-auto w-full max-w-3xl space-y-4" dir="rtl">
+        <FeedbackBanner
+          type="info"
+          message="هذا السداد مرتبط بفاتورة مباشرة. لتعديله، يرجى الانتقال إلى الفاتورة المرتبطة وتعديلها."
+        />
+        <button
+          type="button"
+          onClick={() => navigate(`/payments/${editId}`)}
+          className="text-primary-600 dark:text-primary-400 hover:underline"
+        >
+          العودة إلى تفاصيل السداد
+        </button>
+      </div>
+    )
+  }
+
   return (
     <div className="mx-auto w-full max-w-3xl space-y-6" dir="rtl">
       <SuccessOverlay
         open={paymentSuccess}
-        title={paymentMethod === 'discount' ? "تم تسجيل الخصم بنجاح" : "تم تسجيل السداد بنجاح"}
+        title={
+          isEditMode
+            ? 'تم تعديل السداد بنجاح'
+            : paymentMethod === 'discount'
+              ? 'تم تسجيل الخصم بنجاح'
+              : 'تم تسجيل السداد بنجاح'
+        }
         subtitle="جاري التوجيه…"
         durationMs={1700}
         onComplete={() => {
           setPaymentSuccess(false)
-          if (canViewFinancials(role)) {
+          if (isEditMode) {
+            navigate(`/payments/${editId}`)
+          } else if (canViewFinancials(role)) {
             navigate(paymentMethod === 'discount' ? '/discounts' : '/payments')
           } else {
             navigate(lastSelectedClientId.current ? `/clients/${lastSelectedClientId.current}` : '/dashboard')
@@ -146,12 +260,20 @@ export default function PaymentNew() {
         }}
       />
       <h1 className="text-2xl font-bold">
-        {paymentMethod === 'discount' ? 'تسجيل خصم مديونية' : 'تسجيل سداد عميل'}
+        {isEditMode
+          ? existingPayment?.payment_method === 'discount'
+            ? 'تعديل الخصم'
+            : 'تعديل السداد'
+          : paymentMethod === 'discount'
+            ? 'تسجيل خصم مديونية'
+            : 'تسجيل سداد عميل'}
       </h1>
       <p className="text-sm text-gray-500 dark:text-gray-400">
-        اختر العميل والعنبر وأدخل المبلغ والتاريخ. {paymentMethod === 'discount' 
-          ? 'يُسجَّل هنا الخصم المباشر من المديونية؛ يقلل المبلغ المتبقي والأرباح المسجلة، ولا يؤثر على الخزنة.' 
-          : 'يُسجَّل هنا الدفع النقدي (كاش) فقط؛ يُوزَّع المبلغ على الفواتير غير المسددة (الأقدم أولاً) ويُضاف إلى الخزنة.'}
+        {isEditMode
+          ? 'عدّل بيانات السداد ثم احفظ التغييرات.'
+          : paymentMethod === 'discount'
+            ? 'اختر العميل والعنبر وأدخل المبلغ والتاريخ. يُسجَّل هنا الخصم المباشر من المديونية؛ يقلل المبلغ المتبقي والأرباح المسجلة، ولا يؤثر على الخزنة.'
+            : 'اختر العميل والعنبر وأدخل المبلغ والتاريخ. يُسجَّل هنا الدفع النقدي (كاش) فقط؛ يُوزَّع المبلغ على الفواتير غير المسددة (الأقدم أولاً) ويُضاف إلى الخزنة.'}
       </p>
 
       <form onSubmit={handleSubmit} className="space-y-4">
@@ -159,17 +281,20 @@ export default function PaymentNew() {
           <FeedbackBanner type="error" message={error} />
         )}
 
+        {/* Payment type selector — locked in edit mode to avoid routing mismatches */}
         <div>
           <label className="block text-sm font-medium mb-2">نوع الحركة *</label>
           <div className="grid grid-cols-2 gap-3">
             <button
               type="button"
+              disabled={isEditMode}
               onClick={() => setPaymentMethod('cash')}
               className={cn(
                 'flex items-center justify-center gap-2 py-3 px-4 rounded-xl border-2 transition-all duration-200',
                 paymentMethod === 'cash'
                   ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20 text-primary-700 dark:text-primary-300 ring-2 ring-primary-500/20'
-                  : 'border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-400 hover:border-gray-300 dark:hover:border-gray-700'
+                  : 'border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-400 hover:border-gray-300 dark:hover:border-gray-700',
+                isEditMode && 'opacity-60 cursor-not-allowed'
               )}
             >
               <div className={cn(
@@ -182,12 +307,14 @@ export default function PaymentNew() {
             </button>
             <button
               type="button"
+              disabled={isEditMode}
               onClick={() => setPaymentMethod('discount')}
               className={cn(
                 'flex items-center justify-center gap-2 py-3 px-4 rounded-xl border-2 transition-all duration-200',
                 paymentMethod === 'discount'
                   ? 'border-amber-500 bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-300 ring-2 ring-amber-500/20'
-                  : 'border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-400 hover:border-gray-300 dark:hover:border-gray-700'
+                  : 'border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-400 hover:border-gray-300 dark:hover:border-gray-700',
+                isEditMode && 'opacity-60 cursor-not-allowed'
               )}
             >
               <div className={cn(
@@ -199,6 +326,11 @@ export default function PaymentNew() {
               <span className="font-semibold text-sm">خصم مديونية</span>
             </button>
           </div>
+          {isEditMode && (
+            <p className="text-xs text-gray-500 dark:text-gray-400 mt-1.5">
+              * لا يمكن تغيير نوع الحركة عند التعديل.
+            </p>
+          )}
         </div>
 
         <div>
@@ -365,23 +497,29 @@ export default function PaymentNew() {
         <div className="flex gap-3 pt-2">
           <button
             type="button"
-            onClick={() => navigate(-1)}
+            onClick={() => navigate(isEditMode ? `/payments/${editId}` : -1 as never)}
             className="flex-1 py-2.5 rounded-lg border border-gray-300 dark:border-gray-600 font-medium hover:bg-gray-50 dark:hover:bg-gray-700"
           >
             إلغاء
           </button>
           <button
             type="submit"
-            disabled={createMutation.isPending}
+            disabled={isMutating}
             className={cn(
               'flex-1 py-2.5 rounded-lg font-medium text-white',
-              paymentMethod === 'discount' 
-                ? 'bg-amber-600 hover:bg-amber-700 focus:ring-amber-500' 
+              paymentMethod === 'discount'
+                ? 'bg-amber-600 hover:bg-amber-700 focus:ring-amber-500'
                 : 'bg-primary-600 hover:bg-primary-700 focus:ring-primary-500',
               'focus:ring-2 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed'
             )}
           >
-            {createMutation.isPending ? 'جاري الحفظ...' : (paymentMethod === 'discount' ? 'تأكيد تسجيل الخصم' : 'تأكيد تسجيل السداد')}
+            {isMutating
+              ? 'جاري الحفظ...'
+              : isEditMode
+                ? 'حفظ التعديلات'
+                : paymentMethod === 'discount'
+                  ? 'تأكيد تسجيل الخصم'
+                  : 'تأكيد تسجيل السداد'}
           </button>
         </div>
       </form>

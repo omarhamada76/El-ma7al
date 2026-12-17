@@ -131,7 +131,22 @@ function App() {
         <Route path="/invoices" element={<Invoices />} />
         <Route path="/invoices/:id" element={<InvoiceDetail />} />
         <Route path="/returns/new" element={<ReturnNew />} />
-        <Route path="/payments/new" element={<PaymentNew />} />
+        <Route
+          path="/payments/new"
+          element={
+            <FinanceOnlyRoute>
+              <PaymentNew />
+            </FinanceOnlyRoute>
+          }
+        />
+        <Route
+          path="/payments/:id/edit"
+          element={
+            <FinanceOnlyRoute>
+              <PaymentNew />
+            </FinanceOnlyRoute>
+          }
+        />
         <Route
           path="/payments/:id"
           element={

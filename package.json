@@ -9,6 +9,7 @@
     "start": "node server/index.js",
     "test": "npm run test:unit",
     "test:unit": "jest --runInBand",
+    "test:barn-reallocation": "node --test tests/barn-debt-reallocation.test.mjs",
     "test:e2e": "STAGING_MODE=true playwright test",
     "test:all": "npm run test:unit && npm run test:e2e",
     "lint": "eslint .",
@@ -20,6 +21,7 @@
     "remove-duplicate-products": "node server/remove-duplicate-products.js",
     "db:backup": "node server/scripts/backup-db.js",
     "deploy": "node deploy.js",
+    "deploy:supabase": "supabase functions deploy api --no-verify-jwt --project-ref amndgixbjuncnahuqwcw",
     "sync:product-images": "node scripts/sync-product-images-from-legacy-supabase.js"
   },
   "dependencies": {
@@ -45,6 +47,7 @@
     "zustand": "^5.0.1"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.5.8",
     "@eslint/js": "^9.13.0",
     "@playwright/test": "^1.59.1",
     "@types/jest": "^30.0.0",

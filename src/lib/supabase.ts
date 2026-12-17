@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
+import { uploadWithInlineFallback } from './productImage'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -30,6 +31,10 @@ export function dataUrlToBlob(dataUrl: string): Blob {
 
 /** Upload product image to Supabase Storage bucket 'products' */
 export async function uploadProductImage(base64DataUrl: string): Promise<string> {
+  return uploadWithInlineFallback(base64DataUrl, uploadToProductStorage)
+}
+
+async function uploadToProductStorage(base64DataUrl: string): Promise<string> {
   if (!supabase) {
     throw new Error('Supabase client is not configured')
   }

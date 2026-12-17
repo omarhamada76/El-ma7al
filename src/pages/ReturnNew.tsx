@@ -78,48 +78,27 @@ export default function ReturnNew() {
     return map
   }, [productsData])
 
-  // Fetch invoices for selected client/barn
-  const { data: invoicesData, isLoading: loadingInvoices } = useQuery({
-    queryKey: ['invoices', 'returns', clientId, barnId, invoiceSearch],
-    queryFn: () => {
-      const params: any = { 
-        client_id: clientId ? Number(clientId) : undefined, 
-        barn_id: barnId ? Number(barnId) : undefined,
-        limit: 100
-      }
-      if (invoiceSearch.trim() && /^\d+$/.test(invoiceSearch.trim())) {
-        params.id = Number(invoiceSearch.trim())
-      }
-      return getInvoices(params)
-    },
-    enabled: !!clientId || (!!invoiceSearch && /^\d+$/.test(invoiceSearch.trim())),
+  const invoiceNumber = normalizeSearchText(invoiceSearch).trim()
+  const validInvoiceNumber = /^\d+$/.test(invoiceNumber)
+  const canSearchInvoices = invoiceNumber ? validInvoiceNumber : !!clientId
+  const { data: invoicesData, isLoading: loadingInvoices, isError: invoicesError } = useQuery({
+    queryKey: ['invoices', 'returns', clientId, barnId, invoiceNumber],
+    queryFn: () => getInvoices({
+      client_id: clientId ? Number(clientId) : undefined,
+      barn_id: barnId ? Number(barnId) : undefined,
+      id: validInvoiceNumber ? Number(invoiceNumber) : undefined,
+      limit: 100,
+    }),
+    enabled: canSearchInvoices,
   })
-  
-  // Extract all items from all invoices for easier display
+
   const allInvoices = invoicesData?.data ?? []
+  const selectedItems = allInvoices.flatMap(invoice => (invoice.items ?? []).flatMap(item => {
+    const data = returns[item.id]
+    return data?.quantity > 0 ? [{ invoice, item, quantity: data.quantity, notes: data.notes }] : []
+  }))
+  const totalRefund = selectedItems.reduce((sum, entry) => sum + entry.item.unit_price * entry.quantity, 0)
 
-  // Filter invoices by search ID
-  const filteredInvoices = useMemo(() => {
-    const q = normalizeSearchText(invoiceSearch)
-    if (!q) return allInvoices
-    return allInvoices.filter(inv => normalizeSearchText(String(inv.id)).includes(q))
-  }, [allInvoices, invoiceSearch])
-
-  const totalRefund = useMemo(() => {
-    return Object.entries(returns).reduce((sum, [itemId, data]) => {
-      if (data.quantity <= 0) return sum
-      let itemPrice = 0
-      for (const inv of allInvoices) {
-        const it = inv.items?.find(i => i.id === Number(itemId))
-        if (it) {
-          itemPrice = it.unit_price
-          break
-        }
-      }
-      return sum + (itemPrice * data.quantity)
-    }, 0)
-  }, [returns, allInvoices])
-  
   // Handle click outside client picker
   useEffect(() => {
     const onDoc = (e: MouseEvent) => {
@@ -150,6 +129,9 @@ export default function ReturnNew() {
         returned_quantity: args.returned_quantity,
         notes: args.notes || null,
       }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['account-statement'] })
+    },
   })
 
   // Handlers
@@ -170,14 +152,7 @@ export default function ReturnNew() {
 
   const handleSubmitReturns = async () => {
     setError('')
-    const itemsToReturn = Object.entries(returns)
-      .filter(([_, data]) => data.quantity > 0)
-      .map(([itemId, data]) => ({
-        itemId: Number(itemId),
-        ...data
-      }))
-
-    if (itemsToReturn.length === 0) {
+    if (selectedItems.length === 0) {
       setError('يرجى تحديد كمية إرجاع لمنتج واحد على الأقل.')
       return
     }
@@ -186,31 +161,33 @@ export default function ReturnNew() {
     let successCount = 0
 
     try {
-      for (const item of itemsToReturn) {
-        // Find the invoice ID for this item
-        const invoice = allInvoices.find(inv => inv.items?.some(it => it.id === item.itemId))
-        if (!invoice) continue
-
+      for (const { invoice, item, quantity, notes } of selectedItems) {
         await returnItemMutation.mutateAsync({
           invoiceId: String(invoice.id),
-          itemId: item.itemId,
-          returned_quantity: item.quantity,
-          notes: item.notes
+          itemId: Number(item.id),
+          returned_quantity: quantity,
+          notes,
         })
         successCount++
+        setReturns(current => {
+          const remaining = { ...current }
+          delete remaining[item.id]
+          return remaining
+        })
       }
-
-      // Invalidate queries to refresh data
-      queryClient.invalidateQueries({ queryKey: ['invoices'] })
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] })
-      queryClient.invalidateQueries({ queryKey: ['warehouse-stock'] })
-      queryClient.invalidateQueries({ queryKey: ['client', clientId] })
-      
       setSuccess({ count: successCount })
-      setReturns({})
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'حدث خطأ أثناء معالجة المرتجع')
+      const message = err instanceof Error ? err.message : 'حدث خطأ أثناء معالجة المرتجع'
+      setError(successCount ? `تم تسجيل ${successCount} صنف/أصناف. تعذر تسجيل باقي المرتجع: ${message}` : message)
     } finally {
+      if (successCount) {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['invoices'] }),
+          queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+          queryClient.invalidateQueries({ queryKey: ['warehouse-stock'] }),
+          queryClient.invalidateQueries({ queryKey: ['client'] }),
+        ])
+      }
       setProcessing(false)
     }
   }
@@ -335,13 +312,13 @@ export default function ReturnNew() {
             )}
           </div>
 
-          {Object.values(returns).some(v => v.quantity > 0) && (
+          {selectedItems.length > 0 && (
             <div className="bg-primary-50 dark:bg-primary-950/20 p-5 rounded-2xl border border-primary-100 dark:border-primary-900/30 animate-in zoom-in-95 duration-200">
               <h3 className="font-bold text-primary-900 dark:text-primary-100 mb-3">ملخص المرتجع</h3>
               <div className="space-y-2 text-sm text-primary-800 dark:text-primary-200">
                 <div className="flex justify-between">
                   <span>عدد الأصناف:</span>
-                  <span className="font-bold">{Object.values(returns).filter(v => v.quantity > 0).length}</span>
+                  <span className="font-bold">{selectedItems.length}</span>
                 </div>
                 <div className="flex justify-between pt-2 border-t border-primary-200 dark:border-primary-800">
                   <span>إجمالي القيمة:</span>
@@ -373,6 +350,14 @@ export default function ReturnNew() {
         <div className="md:col-span-2">
           {error && <FeedbackBanner type="error" message={error} className="mb-6" />}
 
+          <input
+            type="text"
+            inputMode="numeric"
+            value={invoiceSearch}
+            onChange={(e) => setInvoiceSearch(e.target.value)}
+            placeholder="أدخل رقم الفاتورة..."
+            className="mb-4 w-full max-w-sm rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/50 py-2 px-4 text-sm"
+          />
           {!clientId && !invoiceSearch ? (
             <div className="bg-white dark:bg-gray-800 rounded-2xl border border-dashed border-gray-200 dark:border-gray-700 p-12 text-center">
               <div className="w-16 h-16 bg-gray-50 dark:bg-gray-900 rounded-full flex items-center justify-center mx-auto mb-4">
@@ -382,17 +367,9 @@ export default function ReturnNew() {
               <p className="text-sm text-gray-500 dark:text-gray-400 mt-1 max-w-xs mx-auto mb-6">
                 يرجى اختيار العميل من القائمة الجانبية، أو البحث مباشرة برقم الفاتورة أدناه.
               </p>
-              <div className="max-w-xs mx-auto relative">
-                <input
-                  type="text"
-                  value={invoiceSearch}
-                  onChange={(e) => setInvoiceSearch(e.target.value)}
-                  placeholder="أدخل رقم الفاتورة..."
-                  className="w-full rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/50 py-3 ps-10 pe-4 text-sm focus:ring-2 focus:ring-primary-500 transition-all font-bold"
-                />
-                <Search className="absolute start-3 top-3.5 w-4 h-4 text-gray-400" />
-              </div>
             </div>
+          ) : !canSearchInvoices || invoicesError ? (
+            <FeedbackBanner type="error" message={invoicesError ? 'تعذر تحميل الفواتير' : 'أدخل رقم فاتورة صالحاً'} />
           ) : loadingInvoices ? (
             <div className="space-y-4 animate-pulse">
               {[1, 2, 3].map(i => (
@@ -403,28 +380,12 @@ export default function ReturnNew() {
             <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 p-12 text-center shadow-sm">
               <h3 className="text-lg font-bold text-gray-900 dark:text-gray-100">لا توجد فواتير</h3>
               <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-                لا توجد فواتير نشطة مسجلة للعميل {selectedClient?.name} (رقم {clientId}) {barnId ? "في هذا العنبر " : ""}حالياً.
+                {invoiceNumber ? `لم يتم العثور على الفاتورة #${invoiceNumber}` : `لا توجد فواتير نشطة للعميل ${selectedClient?.name ?? ''}`}
               </p>
             </div>
           ) : (
             <div className="space-y-6">
-              <div className="flex items-center gap-4 bg-white dark:bg-gray-800 p-4 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-sm">
-                <div className="relative flex-1 max-w-sm">
-                  <input
-                    type="text"
-                    value={invoiceSearch}
-                    onChange={(e) => setInvoiceSearch(e.target.value)}
-                    placeholder="بحث برقم الفاتورة..."
-                    className="w-full rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/50 py-2 ps-10 pe-4 text-sm focus:ring-2 focus:ring-primary-500 transition-all"
-                  />
-                  <Search className="absolute start-3 top-2.5 w-4 h-4 text-gray-400" />
-                </div>
-                <div className="text-xs text-gray-400">
-                  عرض {filteredInvoices.length} من {allInvoices.length} فاتورة
-                </div>
-              </div>
-
-              {filteredInvoices.map((invoice) => (
+              {allInvoices.map((invoice) => (
                 <div 
                   key={invoice.id} 
                   className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-sm overflow-hidden"
@@ -505,6 +466,7 @@ export default function ReturnNew() {
                                   type="number"
                                   min={0}
                                   max={item.quantity}
+                                  disabled={processing || item.quantity <= 0}
                                   step={item.product_unit_type === 'bulk' ? 0.001 : 1}
                                   value={returns[item.id]?.quantity ?? ''}
                                   onChange={(e) => handleSetReturnQty(item.id, parseFloat(e.target.value) || 0, item.quantity)}

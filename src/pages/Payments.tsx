@@ -1,63 +1,42 @@
-import { useState, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Plus, ArrowLeft, Search, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { getPayments } from '@/api/payments'
-import { formatCurrency, formatDate, normalizeSearchText } from '@/lib/utils'
-import { paymentMethodLabel } from '@/lib/invoicePdf'
-import { cn } from '@/lib/utils'
+import { formatCurrency, formatDate } from '@/lib/utils'
+import PaymentMethodBadge from '@/components/PaymentMethodBadge'
+import HistoryFilters from '@/components/HistoryFilters'
+import HistoryPagination from '@/components/HistoryPagination'
+import { useHistoryParams } from '@/hooks/useHistoryParams'
+
+const PAGE_SIZE = 50
 
 export default function Payments() {
-  const [search, setSearch] = useState('')
-  const [filterDate, setFilterDate] = useState('')
-
-  const { data, isLoading } = useQuery({
-    queryKey: ['payments'],
-    queryFn: () =>
-      getPayments({
-        limit: 200,
-      }),
+  const { params, page, from, to, invalidRange, updateFilters, changePage } = useHistoryParams()
+  const search = params.get('search') || ''
+  const filters = { search: search.trim(), from, to, page, limit: PAGE_SIZE }
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ['payments', filters],
+    queryFn: () => getPayments(filters),
+    enabled: !invalidRange,
   })
-
-  const allPayments = (data?.data ?? []).sort((a, b) => {
-    const da = new Date(a.payment_date + 'T00:00:00').getTime()
-    const db = new Date(b.payment_date + 'T00:00:00').getTime()
-    if (db !== da) return db - da
-    return b.id - a.id
-  })
-
-  const payments = useMemo(() => {
-    let result = allPayments
-    const norm = normalizeSearchText(search)
-    if (norm) {
-      result = result.filter(
-        (p) =>
-          normalizeSearchText(p.client_name ?? '').includes(norm) ||
-          normalizeSearchText(p.barn_name ?? '').includes(norm)
-      )
-    }
-    if (filterDate) {
-      result = result.filter((p) => p.payment_date.startsWith(filterDate))
-    }
-    return result
-  }, [allPayments, search, filterDate])
-
-  const activeFilters = (search ? 1 : 0) + (filterDate ? 1 : 0)
+  const payments = data?.data ?? []
+  const hasFilters = Boolean(search || from || to)
+  const clearFilters = () => updateFilters({ search: '', from: '', to: '' })
 
   return (
     <div className="space-y-6" dir="rtl">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold">سجل السداد</h1>
-          {!isLoading && (
+          {!invalidRange && data && (
             <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
-              {payments.length} من {allPayments.length} سداد
+              عدد عمليات السداد: {data.total}
             </p>
           )}
         </div>
         <Link
           to="/payments/new"
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-primary-600 text-white hover:bg-primary-700 font-medium transition-colors"
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-primary-600 to-primary-500 text-white hover:from-primary-700 hover:to-primary-600 shadow-sm shadow-primary-500/10 hover:shadow-primary-500/20 active:scale-[0.98] transition-all font-medium"
         >
           <Plus className="w-4 h-4" />
           تسجيل سداد
@@ -65,62 +44,52 @@ export default function Payments() {
       </div>
 
       {/* Search + filter bar */}
-      <div className="flex flex-col sm:flex-row gap-3">
-        <div className="relative flex-1">
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="relative w-full sm:flex-1">
           <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
           <input
             type="search"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="بحث بالعميل أو العنبر..."
-            className="w-full py-2.5 pr-10 pl-4 rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-primary-500 focus:border-transparent text-sm"
+            aria-label="بحث في سجل السداد"
+            onChange={(e) => updateFilters({ search: e.target.value })}
+            placeholder="بحث برقم السداد أو اسم العميل أو العنبر"
+            className="w-full py-2.5 pr-10 pl-4 rounded-xl border border-gray-300 dark:border-gray-700/50 bg-white dark:bg-gray-800/50 focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 text-sm transition-all"
           />
         </div>
-        <div className="relative">
-          <input
-            type="date"
-            value={filterDate}
-            onChange={(e) => setFilterDate(e.target.value)}
-            className="w-full sm:w-44 py-2.5 px-3 rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-primary-500 text-sm"
-          />
-        </div>
-        {activeFilters > 0 && (
+        <HistoryFilters from={from} to={to} onChange={(key, value) => updateFilters({ [key]: value })} />
+        {hasFilters && (
           <button
             type="button"
-            onClick={() => { setSearch(''); setFilterDate('') }}
-            className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 text-sm text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+            onClick={clearFilters}
+            className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-gray-300 dark:border-gray-700/50 text-sm text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800/70 transition-colors"
           >
             <X className="w-4 h-4" />
             مسح الفلاتر
-            <span className={cn(
-              'inline-flex items-center justify-center w-5 h-5 rounded-full text-[10px] font-bold',
-              'bg-primary-100 dark:bg-primary-900/40 text-primary-700 dark:text-primary-300'
-            )}>
-              {activeFilters}
-            </span>
           </button>
         )}
       </div>
 
-      <div className="rounded-2xl border border-gray-200/60 dark:border-gray-700/60 bg-white dark:bg-gray-800 overflow-hidden shadow-sm">
-        {isLoading ? (
+      <div className="responsive-table-container">
+        {invalidRange ? null : isError && !data ? (
+          <p role="alert" className="p-8 text-center">تعذر تحميل سجل السداد.</p>
+        ) : isLoading ? (
           <div className="p-8 space-y-3">
             {[1, 2, 3, 4, 5].map((i) => (
               <div
                 key={i}
-                className="h-14 bg-gray-200 dark:bg-gray-700 rounded-xl animate-pulse"
+                className="h-14 bg-gray-200 dark:bg-gray-700/40 rounded-xl animate-pulse"
               />
             ))}
           </div>
         ) : payments.length === 0 ? (
           <div className="p-12 text-center">
             <p className="text-gray-500 dark:text-gray-400 mb-2">
-              {activeFilters > 0 ? 'لا توجد نتائج للبحث الحالي' : 'لا يوجد سداد مسجّل.'}
+              {hasFilters ? 'لا توجد نتائج للبحث الحالي' : 'لا يوجد سداد مسجّل.'}
             </p>
-            {activeFilters > 0 && (
+            {hasFilters && (
               <button
                 type="button"
-                onClick={() => { setSearch(''); setFilterDate('') }}
+                onClick={clearFilters}
                 className="text-sm text-primary-600 dark:text-primary-400 hover:underline"
               >
                 مسح الفلاتر
@@ -128,71 +97,67 @@ export default function Payments() {
             )}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-gray-200 dark:border-gray-700 bg-gray-50/80 dark:bg-gray-700/50">
-                  <th className="text-right py-3 px-4 font-semibold text-gray-600 dark:text-gray-300">التاريخ</th>
-                  <th className="text-right py-3 px-4 font-semibold text-gray-600 dark:text-gray-300">العميل</th>
-                  <th className="text-right py-3 px-4 font-semibold text-gray-600 dark:text-gray-300">العنبر</th>
-                  <th className="text-right py-3 px-4 font-semibold text-gray-600 dark:text-gray-300">المبلغ</th>
-                  <th className="text-right py-3 px-4 font-semibold text-gray-600 dark:text-gray-300">طريقة السداد</th>
-                  <th className="text-right py-3 px-4 w-24"></th>
-                </tr>
-              </thead>
-              <tbody>
-                {payments.map((p) => (
-                  <tr
-                    key={p.id}
-                    className="border-b border-gray-100 dark:border-gray-700/50 hover:bg-gray-50/80 dark:hover:bg-gray-700/30 transition-colors"
-                  >
-                    <td className="py-2.5 px-4 text-gray-600 dark:text-gray-400">{formatDate(p.payment_date)}</td>
-                    <td className="py-2.5 px-4">
-                      {p.client_id ? (
-                        <Link
-                          to={`/clients/${p.client_id}`}
-                          className="text-primary-600 dark:text-primary-400 hover:underline font-medium"
-                        >
-                          {p.client_name ?? `#${p.client_id}`}
-                        </Link>
-                      ) : (
-                        <span className="text-gray-400">—</span>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-4">
-                      {p.barn_id != null ? (
-                        <Link
-                          to={`/barns/${p.barn_id}`}
-                          className="text-primary-600 dark:text-primary-400 hover:underline"
-                        >
-                          {p.barn_name ?? `#${p.barn_id}`}
-                        </Link>
-                      ) : (
-                        <span className="text-gray-400">—</span>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-4 font-bold text-gray-900 dark:text-gray-100">
-                      {formatCurrency(p.amount)}
-                    </td>
-                    <td className="py-2.5 px-4">
-                      <span className="px-2 py-0.5 rounded-lg text-xs font-semibold bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300">
-                        {paymentMethodLabel(p.payment_method)}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-4">
+          <table className="responsive-table">
+            <thead>
+              <tr>
+                <th className="text-right">التاريخ</th>
+                <th className="text-right">العميل</th>
+                <th className="text-right">العنبر</th>
+                <th className="text-right">المبلغ</th>
+                <th className="text-right">طريقة السداد</th>
+                <th className="w-24"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {payments.map((p) => (
+                <tr key={p.id}>
+                  <td>{formatDate(p.payment_date)}</td>
+                  <td className="font-medium">
+                    {p.client_id ? (
                       <Link
-                        to={`/payments/${p.id}`}
-                        className="inline-flex items-center gap-1 text-primary-600 dark:text-primary-400 hover:underline text-sm font-medium"
+                        to={`/clients/${p.client_id}`}
+                        className="text-primary-600 dark:text-primary-400 hover:underline"
                       >
-                        عرض
-                        <ArrowLeft className="w-4 h-4" />
+                        {p.client_name ?? `#${p.client_id}`}
                       </Link>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                    ) : (
+                      <span className="text-gray-400">—</span>
+                    )}
+                  </td>
+                  <td>
+                    {p.barn_id != null ? (
+                      <Link
+                        to={`/barns/${p.barn_id}`}
+                        className="text-primary-600 dark:text-primary-400 hover:underline"
+                      >
+                        {p.barn_name ?? `#${p.barn_id}`}
+                      </Link>
+                    ) : (
+                      <span className="text-gray-400">—</span>
+                    )}
+                  </td>
+                  <td className="font-bold text-gray-900 dark:text-gray-100">
+                    {formatCurrency(p.amount)}
+                  </td>
+                  <td>
+                    <PaymentMethodBadge method={p.payment_method} />
+                  </td>
+                  <td className="text-left">
+                    <Link
+                      to={`/payments/${p.id}`}
+                      className="inline-flex items-center gap-1 text-primary-600 dark:text-primary-400 hover:underline font-medium"
+                    >
+                      عرض
+                      <ArrowLeft className="w-4 h-4" />
+                    </Link>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {!invalidRange && data && (
+          <HistoryPagination page={page} total={data.total} pageSize={PAGE_SIZE} onChange={changePage} />
         )}
       </div>
     </div>

@@ -105,30 +105,34 @@ export default function Clients() {
       />
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <h1 className="text-xl sm:text-2xl font-bold">العملاء</h1>
-        <button
-          type="button"
-          onClick={() => setAddOpen(true)}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-primary-600 text-white hover:bg-primary-700 font-medium"
-        >
-          <Plus className="w-4 h-4" />
-          إضافة عميل
-        </button>
-        <AddClientModal
-          open={addOpen}
-          onClose={() => setAddOpen(false)}
-          onSubmit={async (d) => {
-            await createMutation.mutateAsync({
-              name: d.name,
-              phone: d.phone || null,
-              location: d.location || null,
-              initial_debt: d.initial_debt,
-            })
-            setClientCelebrate({
-              title: 'تم إضافة العميل بنجاح',
-              subtitle: 'يمكنك المتابعة من القائمة',
-            })
-          }}
-        />
+        {showFinancials && (
+          <button
+            type="button"
+            onClick={() => setAddOpen(true)}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-primary-600 text-white hover:bg-primary-700 font-medium"
+          >
+            <Plus className="w-4 h-4" />
+            إضافة عميل
+          </button>
+        )}
+        {showFinancials && (
+          <AddClientModal
+            open={addOpen}
+            onClose={() => setAddOpen(false)}
+            onSubmit={async (d) => {
+              await createMutation.mutateAsync({
+                name: d.name,
+                phone: d.phone || null,
+                location: d.location || null,
+                initial_debt: d.initial_debt,
+              })
+              setClientCelebrate({
+                title: 'تم إضافة العميل بنجاح',
+                subtitle: 'يمكنك المتابعة من القائمة',
+              })
+            }}
+          />
+        )}
       </div>
 
       <div className="flex flex-col sm:flex-row gap-3">
@@ -308,19 +312,19 @@ export default function Clients() {
                           onClick: () =>
                             navigate(`/clients/${contextMenu.client.id}/account-statement`),
                         },
+                        {
+                          label: 'تعديل',
+                          icon: <Pencil className="w-4 h-4" />,
+                          onClick: () => setEditClient(contextMenu.client),
+                        },
+                        {
+                          label: 'حذف',
+                          icon: <Trash2 className="w-4 h-4" />,
+                          danger: true,
+                          onClick: () => setConfirmDelete(contextMenu.client),
+                        },
                       ]
                     : []),
-                  {
-                    label: 'تعديل',
-                    icon: <Pencil className="w-4 h-4" />,
-                    onClick: () => setEditClient(contextMenu.client),
-                  },
-                  {
-                    label: 'حذف',
-                    icon: <Trash2 className="w-4 h-4" />,
-                    danger: true,
-                    onClick: () => setConfirmDelete(contextMenu.client),
-                  },
                 ]
               : []
           }
@@ -341,19 +345,19 @@ export default function Clients() {
                           onClick: () =>
                             navigate(`/clients/${actionsMenu.client.id}/account-statement`),
                         },
+                        {
+                          label: 'تعديل',
+                          icon: <Pencil className="w-4 h-4" />,
+                          onClick: () => setEditClient(actionsMenu.client),
+                        },
+                        {
+                          label: 'حذف',
+                          icon: <Trash2 className="w-4 h-4" />,
+                          danger: true,
+                          onClick: () => setConfirmDelete(actionsMenu.client),
+                        },
                       ]
                     : []),
-                  {
-                    label: 'تعديل',
-                    icon: <Pencil className="w-4 h-4" />,
-                    onClick: () => setEditClient(actionsMenu.client),
-                  },
-                  {
-                    label: 'حذف',
-                    icon: <Trash2 className="w-4 h-4" />,
-                    danger: true,
-                    onClick: () => setConfirmDelete(actionsMenu.client),
-                  },
                 ]
               : []
           }

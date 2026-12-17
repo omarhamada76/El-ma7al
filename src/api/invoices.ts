@@ -4,6 +4,7 @@ import type { Invoice, InvoiceItem } from '@/types/api'
 export interface InvoicesParams {
   page?: number
   limit?: number
+  id?: number
   client_id?: number
   barn_id?: number
   warehouse_id?: number

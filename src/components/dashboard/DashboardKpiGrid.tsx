@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
   TrendingUp,
   Wallet,
@@ -11,7 +11,7 @@ import {
 import type { DashboardStats } from '@/types/api'
 import { formatCurrency } from '@/lib/utils'
 import { cn } from '@/lib/utils'
-import KpiInsightDrawer, { type KpiInsightKey } from '@/components/dashboard/KpiInsightDrawer'
+import type { KpiInsightKey } from '@/components/dashboard/KpiInsightDrawer'
 
 /** بطاقات بدون مبيعات/أرباح/مديونية/خزنة للموظف */
 export const staffDashboardCardKeys = new Set([
@@ -28,6 +28,7 @@ const cardConfig: {
   color: string
   light: string
   getValue: (s: DashboardStats) => string
+  getUrl: (periodFrom?: string, periodTo?: string) => string
 }[] = [
   {
     key: 'total_sales',
@@ -36,6 +37,13 @@ const cardConfig: {
     color: 'bg-emerald-500',
     light: 'bg-emerald-50 dark:bg-emerald-900/20',
     getValue: (s) => formatCurrency(s.total_sales),
+    getUrl: (from, to) => {
+      const q = new URLSearchParams()
+      if (from) q.set('from', from)
+      if (to) q.set('to', to)
+      const query = q.toString()
+      return query ? `/invoices?${query}` : '/invoices'
+    }
   },
   {
     key: 'total_profit',
@@ -44,6 +52,13 @@ const cardConfig: {
     color: 'bg-green-500',
     light: 'bg-green-50 dark:bg-green-900/20',
     getValue: (s) => formatCurrency(s.total_profit),
+    getUrl: (from, to) => {
+      const q = new URLSearchParams()
+      if (from) q.set('from', from)
+      if (to) q.set('to', to)
+      const query = q.toString()
+      return query ? `/invoices?${query}` : '/invoices'
+    }
   },
   {
     key: 'client_debt',
@@ -52,8 +67,8 @@ const cardConfig: {
     color: 'bg-amber-500',
     light: 'bg-amber-50 dark:bg-amber-900/20',
     getValue: (s) => formatCurrency(s.client_debt),
+    getUrl: () => '/clients?sort=debt_desc',
   },
-
   {
     key: 'safe_balance',
     label: 'رصيد الخزنه',
@@ -61,6 +76,7 @@ const cardConfig: {
     color: 'bg-blue-500',
     light: 'bg-blue-50 dark:bg-blue-900/20',
     getValue: (s) => formatCurrency(s.safe_balance),
+    getUrl: () => '/safe?focus=activity',
   },
   {
     key: 'supplier_payable',
@@ -69,6 +85,7 @@ const cardConfig: {
     color: 'bg-violet-500',
     light: 'bg-violet-50 dark:bg-violet-900/20',
     getValue: (s) => formatCurrency(s.supplier_payable),
+    getUrl: () => '/suppliers?sort=balance_desc',
   },
   {
     key: 'product_count',
@@ -77,6 +94,7 @@ const cardConfig: {
     color: 'bg-sky-500',
     light: 'bg-sky-50 dark:bg-sky-900/20',
     getValue: (s) => String(s.product_count),
+    getUrl: () => '/inventory',
   },
   {
     key: 'low_stock_count',
@@ -85,6 +103,7 @@ const cardConfig: {
     color: 'bg-orange-500',
     light: 'bg-orange-50 dark:bg-orange-900/20',
     getValue: (s) => String(s.low_stock_count),
+    getUrl: () => '/inventory?lowStock=1',
   },
   {
     key: 'expiring_count',
@@ -93,6 +112,7 @@ const cardConfig: {
     color: 'bg-rose-500',
     light: 'bg-rose-50 dark:bg-rose-900/20',
     getValue: (s) => String(s.expiring_count),
+    getUrl: () => '/inventory?expiring=1',
   },
   {
     key: 'unpaid_invoices_count',
@@ -101,6 +121,7 @@ const cardConfig: {
     color: 'bg-red-500',
     light: 'bg-red-50 dark:bg-red-900/20',
     getValue: (s) => String(s.unpaid_invoices_count),
+    getUrl: () => '/invoices?unpaid=1',
   },
   {
     key: 'inventory_value_purchase',
@@ -109,6 +130,7 @@ const cardConfig: {
     color: 'bg-indigo-500',
     light: 'bg-indigo-50 dark:bg-indigo-900/20',
     getValue: (s) => formatCurrency(s.inventory_value_purchase ?? 0),
+    getUrl: () => '/inventory',
   },
   {
     key: 'inventory_value_selling',
@@ -117,6 +139,7 @@ const cardConfig: {
     color: 'bg-purple-500',
     light: 'bg-purple-50 dark:bg-purple-900/20',
     getValue: (s) => formatCurrency(s.inventory_value_selling ?? 0),
+    getUrl: () => '/inventory',
   },
 ]
 
@@ -136,33 +159,32 @@ export default function DashboardKpiGrid({
   periodFrom,
   periodTo,
 }: DashboardKpiGridProps) {
-  const [activeKpi, setActiveKpi] = useState<KpiInsightKey | null>(null)
   const kpiCards = showFinancials
     ? cardConfig
     : cardConfig.filter((c) => staffDashboardCardKeys.has(c.key))
 
   return (
-    <>
-      <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2 sm:gap-4">
-        {isLoading
-          ? Array.from({ length: kpiCards.length }).map((_, i) => (
-              <div
-                key={i}
-                className="h-20 sm:h-28 rounded-lg sm:rounded-xl bg-gray-200 dark:bg-gray-700 animate-pulse"
-              />
-            ))
-          : kpiCards.map(({ key, label, icon: Icon, color, light, getValue }) => (
-              <button
+    <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2 sm:gap-4">
+      {isLoading
+        ? Array.from({ length: kpiCards.length }).map((_, i) => (
+            <div
+              key={i}
+              className="h-20 sm:h-28 rounded-lg sm:rounded-xl bg-gray-200 dark:bg-gray-700 animate-pulse"
+            />
+          ))
+        : kpiCards.map(({ key, label, icon: Icon, color, light, getValue, getUrl }) => {
+            const destUrl = getUrl(periodFrom, periodTo)
+            return (
+              <Link
                 key={key}
-                type="button"
-                onClick={() => setActiveKpi(key)}
+                to={destUrl}
                 className={cn(
-                  'rounded-lg sm:rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden text-right',
-                  'transition-colors hover:border-primary-400 dark:hover:border-primary-600',
+                  'rounded-lg sm:rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden text-right block',
+                  'transition-all hover:border-primary-400 dark:hover:border-primary-600 hover:scale-[1.01] active:scale-[0.99]',
                   'focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-900',
                   light
                 )}
-                aria-label={`${label} — عرض التحليل والانتقال`}
+                aria-label={`${label} — الانتقال إلى صفحة التفاصيل`}
               >
                 <div className="p-2.5 sm:p-4 flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
@@ -175,19 +197,9 @@ export default function DashboardKpiGrid({
                     <Icon className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden />
                   </div>
                 </div>
-              </button>
-            ))}
-      </div>
-
-      <KpiInsightDrawer
-        open={activeKpi != null}
-        onClose={() => setActiveKpi(null)}
-        kpiKey={activeKpi}
-        stats={stats}
-        periodFrom={periodFrom}
-        periodTo={periodTo}
-        showFinancials={showFinancials}
-      />
-    </>
+              </Link>
+            )
+          })}
+    </div>
   )
 }

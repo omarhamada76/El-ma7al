@@ -11,6 +11,7 @@ import { getBarnBillingCycles } from '@/api/barnBillingCycles'
 import { getBarn } from '@/api/barns'
 import { getClient } from '@/api/clients'
 import AccountStatementTable from '@/components/AccountStatementTable'
+import BarnReallocationHistory from '@/components/BarnReallocationHistory'
 import { cn, formatCurrency, localISODate } from '@/lib/utils'
 import type { AccountStatement } from '@/types/api'
 import {
@@ -304,11 +305,11 @@ export default function BarnAccountStatement() {
             <p className="text-sm text-gray-600 dark:text-gray-400">
               {statement.cycle ? 'الحساب السابق (يشمل المديونية المتراكمة)' : 'الحساب السابق'}
             </p>
-            <p className="text-xl font-bold">{formatCurrency(statement.opening_balance)}</p>
+            <p className="text-xl font-bold">{formatCurrency(statement.opening_balance, 4)}</p>
           </div>
           <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-emerald-50 dark:bg-emerald-900/20">
             <p className="text-sm text-gray-600 dark:text-gray-400">الرصيد الحالي</p>
-            <p className="text-xl font-bold">{formatCurrency(statement.closing_balance)}</p>
+            <p className="text-xl font-bold">{formatCurrency(statement.closing_balance, 4)}</p>
           </div>
         </div>
       )}
@@ -324,6 +325,12 @@ export default function BarnAccountStatement() {
       >
         <AccountStatementTable rows={statement?.rows ?? []} isLoading={isLoading} />
       </div>
+      <section className="space-y-2">
+        <p className="text-sm text-gray-500 dark:text-gray-400">
+          إحلال وارد: {formatCurrency(barn?.reallocated_in ?? 0, 4)} — إحلال صادر: {formatCurrency(barn?.reallocated_out ?? 0, 4)}
+        </p>
+        {id && <BarnReallocationHistory barnId={id} />}
+      </section>
     </div>
   )
 }

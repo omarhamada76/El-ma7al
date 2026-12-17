@@ -5,7 +5,6 @@ import { ArrowRight, Share2, Pencil, Trash2, X } from 'lucide-react'
 import {
   getInvoice,
   cancelInvoice,
-  deleteInvoiceItem,
   returnPartialInvoiceItem,
 } from '@/api/invoices'
 import { getBarn } from '@/api/barns'
@@ -16,13 +15,13 @@ import { quantityColumnHeaderFromInvoiceItems } from '@/lib/quantityColumnHeader
 import {
   createInvoicePdfBlob,
   normalizeWhatsAppPhone,
-  paymentMethodLabel,
   isInvoiceCashPayment,
   shareInvoicePdfToWhatsApp,
 } from '@/lib/invoicePdf'
 import type { InvoiceItem } from '@/types/api'
 import { useAuthStore } from '@/stores/auth'
-import { canCancelFullInvoice } from '@/lib/roles'
+import { canCancelFullInvoice, canViewFinancials } from '@/lib/roles'
+import PaymentMethodBadge from '@/components/PaymentMethodBadge'
 import FeedbackBanner from '@/components/FeedbackBanner'
 import InvoiceReceiptPrint from '@/components/InvoiceReceiptPrint'
 import ConfirmDialog from '@/components/ConfirmDialog'
@@ -37,6 +36,7 @@ export default function InvoiceDetail() {
   const queryClient = useQueryClient()
   const role = useAuthStore((s) => s.user?.role)
   const canCancel = canCancelFullInvoice(role)
+  const showFinancials = canViewFinancials(role)
   const [sharing, setSharing] = useState(false)
   const [toast, setToast] = useState<{ type: 'success' | 'error' | 'warning'; message: string } | null>(null)
   const [returnModal, setReturnModal] = useState<InvoiceItem | null>(null)
@@ -106,6 +106,7 @@ export default function InvoiceDetail() {
   const editWindowDays = invoice?.edit_window_days ?? 7
 
   function invalidateStockQueries() {
+    queryClient.invalidateQueries({ queryKey: ['account-statement'] })
     queryClient.invalidateQueries({ queryKey: ['invoices'] })
     queryClient.invalidateQueries({ queryKey: ['invoice', id] })
     queryClient.invalidateQueries({ queryKey: ['dashboard'] })
@@ -146,21 +147,7 @@ export default function InvoiceDetail() {
     },
   })
 
-  const removeItemMutation = useMutation({
-    mutationFn: (itemId: number) => deleteInvoiceItem(String(id), itemId),
-    onSuccess: () => {
-      invalidateStockQueries()
-      setReturnModal(null)
-    },
-    onError: (e) => {
-      setToast({
-        type: 'error',
-        message: e instanceof Error ? e.message : 'تعذر إزالة الصنف',
-      })
-    },
-  })
-
-  const partialReturnMutation = useMutation({
+  const returnMutation = useMutation({
     mutationFn: (args: { itemId: number; returned_quantity: number }) =>
       returnPartialInvoiceItem(String(id), args.itemId, {
         returned_quantity: args.returned_quantity,
@@ -212,18 +199,12 @@ export default function InvoiceDetail() {
     const label = isBulk ? 'كيلو' : 'وحدة'
     const place = isBulk ? 'الشكارة' : 'المخزن'
     setReturnConfirmOpen(false)
-    if (isFull) {
-      const toastMsg = `تمت إعادة ${maxQ} ${label} من ${returnModal.product_name} إلى ${place} بنجاح`
-      removeItemMutation.mutate(returnModal.id, {
-        onSuccess: () => setToast({ type: 'success', message: toastMsg }),
-      })
-    } else {
-      const toastMsg = `تمت إعادة ${q} ${label} من ${returnModal.product_name} إلى ${place} بنجاح`
-      partialReturnMutation.mutate(
-        { itemId: returnModal.id, returned_quantity: q },
-        { onSuccess: () => setToast({ type: 'success', message: toastMsg }) }
-      )
-    }
+    const quantity = isFull ? maxQ : q
+    const toastMsg = `تمت إعادة ${quantity} ${label} من ${returnModal.product_name} إلى ${place} بنجاح`
+    returnMutation.mutate(
+      { itemId: returnModal.id, returned_quantity: quantity },
+      { onSuccess: () => setToast({ type: 'success', message: toastMsg }) }
+    )
   }
 
   function invoiceBarnBalanceSnapshot() {
@@ -288,7 +269,7 @@ export default function InvoiceDetail() {
         message={`سيتم إعادة ${returnQtyInput} ${returnModal?.product_unit_type === 'bulk' ? 'كيلو' : 'وحدة'} إلى المخزن. هل أنت متأكد؟`}
         confirmLabel="تأكيد الإرجاع"
         variant="warning"
-        loading={removeItemMutation.isPending || partialReturnMutation.isPending}
+        loading={returnMutation.isPending}
         onConfirm={executeReturnLine}
         onCancel={() => setReturnConfirmOpen(false)}
       />
@@ -403,12 +384,7 @@ export default function InvoiceDetail() {
         </div>
         <div className="p-3.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800/50 shadow-sm transition-all hover:border-primary-200 dark:hover:border-primary-800">
           <p className="text-[10px] text-gray-400 dark:text-gray-500 uppercase font-bold mb-1 tracking-wider">طريقة الدفع</p>
-          <span className={cn(
-             "px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-tight",
-             invoice.payment_method === 'cash' ? "bg-emerald-50 text-emerald-700 border border-emerald-100" : "bg-amber-50 text-amber-700 border border-amber-100"
-          )}>
-            {paymentMethodLabel(invoice.payment_method)}
-          </span>
+          <PaymentMethodBadge method={invoice.payment_method} className="px-2.5 py-1 text-[10px] font-black" />
         </div>
         <div className="p-3.5 rounded-xl border-2 border-primary-100 dark:border-primary-900/50 bg-primary-50/20 dark:bg-primary-900/10 shadow-sm">
           <p className="text-[10px] text-primary-600/70 dark:text-primary-400/70 uppercase font-black mb-1 tracking-wider">المجموع النهائي</p>
@@ -422,7 +398,7 @@ export default function InvoiceDetail() {
             </p>
           </div>
         ) : null}
-        {hasInvBarnBalanceSnapshot && (
+        {showFinancials && hasInvBarnBalanceSnapshot && (
           <div className="sm:col-span-2 p-3.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800/30 shadow-sm flex justify-between items-center gap-4">
             <div className="flex-1">
               <p className="text-[10px] text-gray-400 dark:text-gray-500 uppercase font-bold mb-1 tracking-wider">رصيد العنبر (قبل)</p>
@@ -462,7 +438,7 @@ export default function InvoiceDetail() {
                 <tbody>
                   {invoice.items.map((item) => (
                     <tr key={item.id}>
-                      <td className="font-medium">{item.product_name}</td>
+                      <td className="text-sm sm:text-base font-bold text-gray-900 dark:text-white">{item.product_name}</td>
                       <td className="tabular-nums">
                         {item.product_unit_type === 'bulk'
                           ? item.display_unit === 'gram' && item.display_quantity != null
@@ -480,7 +456,7 @@ export default function InvoiceDetail() {
                             type="button"
                             title="مرتجع — إرجاع للمخزن"
                             onClick={() => openReturnModal(item)}
-                            disabled={removeItemMutation.isPending || partialReturnMutation.isPending}
+                            disabled={returnMutation.isPending || item.quantity <= 0}
                             className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-gray-300 text-gray-600 hover:bg-red-50 hover:text-red-700 hover:border-red-200 dark:border-gray-600 dark:hover:bg-red-950/40 dark:hover:text-red-300 disabled:opacity-40 transition-colors"
                           >
                             <X className="w-4 h-4" />
@@ -497,14 +473,14 @@ export default function InvoiceDetail() {
                 {invoice.items.map((item) => (
                   <div key={item.id} className="p-4 space-y-3">
                     <div className="flex justify-between items-start gap-2">
-                       <p className="text-sm font-bold text-gray-900 dark:text-gray-100">
+                       <p className="text-base font-bold text-gray-900 dark:text-gray-100">
                          {item.product_name}
                        </p>
                        {!isCancelled && (
                          <button
                            type="button"
                            onClick={() => openReturnModal(item)}
-                           disabled={removeItemMutation.isPending || partialReturnMutation.isPending}
+                           disabled={returnMutation.isPending || item.quantity <= 0}
                            className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 text-[10px] font-bold text-red-700 dark:bg-red-950/30 dark:border-red-900 dark:text-red-300"
                          >
                            <X className="w-3 h-3" />
@@ -584,10 +560,10 @@ export default function InvoiceDetail() {
               <button
                 type="button"
                 onClick={confirmReturnLine}
-                disabled={removeItemMutation.isPending || partialReturnMutation.isPending}
+                disabled={returnMutation.isPending}
                 className="px-3 py-2 text-sm rounded-lg bg-primary-600 text-white hover:bg-primary-700 disabled:opacity-50"
               >
-                {removeItemMutation.isPending || partialReturnMutation.isPending
+                {returnMutation.isPending
                   ? 'جاري التنفيذ…'
                   : 'تأكيد'}
               </button>

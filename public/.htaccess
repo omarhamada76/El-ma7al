@@ -10,3 +10,10 @@
   # Everything else → index.html
   RewriteRule ^ index.html [L]
 </IfModule>
+
+# Revalidate the SPA entry point so browsers pick up each release's hashed assets.
+<IfModule mod_headers.c>
+  <Files "index.html">
+    Header set Cache-Control "no-cache, must-revalidate"
+  </Files>
+</IfModule>

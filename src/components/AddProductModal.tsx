@@ -320,7 +320,7 @@ export default function AddProductModal({
         try {
           finalImageUrl = await uploadProductImage(imageUrl)
         } catch (err) {
-          setError('حدث خطأ أثناء رفع الصورة للمخزن السحابي. يرجى المحاولة مرة أخرى.')
+          setError(err instanceof Error ? err.message : 'تعذّر حفظ الصورة — اختر الصورة مرة أخرى')
           setLoading(false)
           return
         }

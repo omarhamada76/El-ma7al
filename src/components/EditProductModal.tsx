@@ -227,7 +227,7 @@ export default function EditProductModal({
         try {
           finalImageUrl = await uploadProductImage(imageUrl)
         } catch (err) {
-          setProductError('حدث خطأ أثناء رفع الصورة للمخزن السحابي. يرجى المحاولة مرة أخرى.')
+          setProductError(err instanceof Error ? err.message : 'تعذّر حفظ الصورة — اختر الصورة مرة أخرى')
           setProductSaving(false)
           return
         }

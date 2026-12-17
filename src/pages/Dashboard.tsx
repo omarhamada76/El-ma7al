@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
   PlusCircle,
+  Package,
   Receipt,
   CreditCard,
   FileSpreadsheet,
@@ -15,6 +16,8 @@ import {
   ChevronDown,
   ArrowUpRight,
   Camera,
+  Sparkles,
+  X,
 } from 'lucide-react'
 import { getRecentInvoices } from '@/api/dashboard'
 import { getClients } from '@/api/clients'
@@ -90,6 +93,16 @@ const quickActionDefinitions: QuickAction[] = [
   },
   {
     kind: 'link',
+    key: 'inventory',
+    to: '/inventory',
+    label: 'المخزون',
+    hint: 'عرض المنتجات والمخزون',
+    icon: Package,
+    color: 'bg-violet-500',
+    light: 'bg-violet-50 dark:bg-violet-900/20',
+  },
+  {
+    kind: 'link',
     key: 'add_product',
     to: '/inventory?add=1',
     label: 'إضافة منتج',
@@ -112,6 +125,20 @@ const quickActionDefinitions: QuickAction[] = [
 
 type InvoicesWindowMode = 'docked' | 'minimized' | 'maximized'
 
+const getTimeBasedGreeting = () => {
+  const hour = new Date().getHours()
+  if (hour >= 5 && hour < 12) return 'صباح الخير'
+  if (hour >= 12 && hour < 18) return 'طاب يومك'
+  return 'مساء الخير'
+}
+
+const getGreetingEmoji = () => {
+  const hour = new Date().getHours()
+  if (hour >= 5 && hour < 12) return '☀️'
+  if (hour >= 12 && hour < 18) return '✨'
+  return '🌙'
+}
+
 export default function Dashboard() {
   const navigate = useNavigate()
   const role = useAuthStore((s) => s.user?.role)
@@ -122,6 +149,8 @@ export default function Dashboard() {
   const [searchQuery, setSearchQuery] = useState('')
   const [isSearchFocused, setIsSearchFocused] = useState(false)
   const [scannerOpen, setScannerOpen] = useState(false)
+
+  const user = useAuthStore((s) => s.user)
 
   const { data: searchResults, isLoading: searchLoading } = useQuery({
     queryKey: ['products', 'search', searchQuery],
@@ -325,13 +354,17 @@ export default function Dashboard() {
   )
 
   return (
-    <div className="space-y-8" dir="rtl">
-      <div>
-        <h1 className="text-xl sm:text-2xl font-bold">لوحة التحكم</h1>
-        <p className="text-gray-500 dark:text-gray-400 mt-1">
-          {showFinancials
-            ? 'اختصارات العمل اليومي والوصول السريع'
-            : 'اختصارات العمل اليومي (فواتير، مخزون، سداد)'}
+    <div className="space-y-6 sm:space-y-8 animate-apple-cascade-1" dir="rtl">
+      <div className="space-y-1">
+        <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-zinc-900 via-zinc-800 to-zinc-600 dark:from-white dark:via-zinc-200 dark:to-zinc-400 animate-apple-cascade-1 leading-tight text-glow">
+          {getTimeBasedGreeting()} يا {user?.display_name || user?.email || 'مسؤول النظام'} {getGreetingEmoji()}
+        </h1>
+        <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1.5 flex flex-wrap items-center gap-2 animate-apple-cascade-2">
+          <span className="relative flex h-2 w-2">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+            <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+          </span>
+          نظام الصيدلية جاهز ومؤمّن بالكامل • {showFinancials ? 'اختصارات العمل اليومي والوصول السريع' : 'اختصارات العمل اليومي (فواتير، مخزون، سداد)'}
         </p>
       </div>
 
@@ -382,7 +415,7 @@ export default function Dashboard() {
         </div>
       </div>
 
-      <div className="grid lg:grid-cols-3 gap-6">
+      <div className="grid lg:grid-cols-3 gap-4 sm:gap-6">
         <div className="lg:col-span-1">
           {/* Laser Scanner HUD / Quick Search */}
           <div className="relative rounded-2xl border border-gray-200/60 dark:border-gray-700/60 bg-white/60 dark:bg-gray-800/60 backdrop-blur-sm p-4 shadow-sm">
@@ -391,7 +424,12 @@ export default function Dashboard() {
               البحث السريع أو مسح الباركود
             </p>
             {/* Scanner field with laser sweep animation */}
-            <div className="relative overflow-hidden rounded-xl border-2 border-dashed border-red-400/40 dark:border-red-500/30 bg-gradient-to-b from-red-50/30 to-transparent dark:from-red-950/10 flex items-center">
+            <div className={cn(
+              "relative overflow-hidden rounded-xl border-2 border-dashed flex items-center gap-2 px-2 transition-all duration-300",
+              isSearchFocused
+                ? "border-red-500 ring-2 ring-red-500/20 bg-white dark:bg-gray-800 shadow-sm"
+                : "border-red-400/40 dark:border-red-500/30 bg-gradient-to-b from-red-50/30 to-transparent dark:from-red-950/10 hover:border-red-400 dark:hover:border-red-500/60"
+            )}>
               <div className="animate-laser" aria-hidden="true" />
               <input
                 type="text"
@@ -409,8 +447,8 @@ export default function Dashboard() {
                     }
                   }
                 }}
-                placeholder="ابحث بالاسم، الباركود أو رقم الدفعة..."
-                className="relative z-10 flex-1 bg-transparent px-4 py-3.5 text-sm text-center placeholder:text-gray-400/70 focus:outline-none focus:ring-0 border-0"
+                placeholder="ابحث بالاسم أو الباركود..."
+                className="relative z-10 flex-1 min-w-0 w-full bg-transparent py-2 text-xs sm:text-sm text-center text-gray-900 dark:text-zinc-100 placeholder:text-gray-400/70 focus:outline-none focus:ring-0 border-0"
                 autoComplete="off"
                 autoCorrect="off"
                 spellCheck={false}
@@ -418,19 +456,19 @@ export default function Dashboard() {
               <button
                 type="button"
                 onClick={() => setScannerOpen(true)}
-                className="relative z-20 p-3 ml-2 rounded-lg text-red-500 hover:bg-red-100/50 dark:hover:bg-red-950/30 transition-colors shrink-0"
+                className="relative z-20 p-2 rounded-lg text-red-500 hover:bg-red-100/50 dark:hover:bg-red-950/30 transition-colors shrink-0"
                 title="مسح بالكاميرا"
               >
-                <Camera className="w-5 h-5" />
+                <Camera className="w-4 h-4 sm:w-5 h-5" />
               </button>
             </div>
             {/* Search Results Dropdown */}
             {isSearchFocused && searchQuery.trim().length >= 2 && (
-              <div className="absolute left-0 right-0 top-full mt-2 z-50 max-h-80 overflow-y-auto rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-xl divide-y divide-gray-100 dark:divide-gray-700">
+              <div className="absolute left-0 right-0 top-full mt-1.5 z-50 max-h-60 sm:max-h-80 overflow-y-auto rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-xl divide-y divide-gray-100 dark:divide-gray-700">
                 {searchLoading ? (
-                  <div className="p-4 text-center text-xs text-gray-500 dark:text-gray-400">جاري البحث...</div>
+                  <div className="p-3 text-center text-xs text-gray-500 dark:text-gray-400">جاري البحث...</div>
                 ) : productsList.length === 0 ? (
-                  <div className="p-4 text-center text-xs text-gray-500 dark:text-gray-400">لا توجد نتائج مطابقة</div>
+                  <div className="p-3 text-center text-xs text-gray-500 dark:text-gray-400">لا توجد نتائج مطابقة</div>
                 ) : (
                   productsList.map((p) => {
                     const displayStock = p.batch_total_quantity ?? p.warehouse_stock ?? 0
@@ -439,21 +477,21 @@ export default function Dashboard() {
                         key={p.id}
                         type="button"
                         onClick={() => navigate(`/inventory/products/${p.id}`)}
-                        className="w-full text-right px-4 py-3 flex items-center justify-between gap-3 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
+                        className="w-full text-right px-3 py-2 sm:px-4 sm:py-3 flex items-center justify-between gap-2.5 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
                       >
                         <div className="min-w-0 flex-1">
-                          <p className="text-sm font-bold text-gray-900 dark:text-white truncate">{p.name}</p>
-                          <div className="flex items-center gap-2 mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                          <p className="text-xs sm:text-sm font-bold text-gray-900 dark:text-white truncate">{p.name}</p>
+                          <div className="flex items-center gap-1.5 mt-0.5 text-[10px] sm:text-xs text-gray-500 dark:text-gray-400">
                             {p.company && <span>{p.company}</span>}
                             {p.barcode && <span className="font-mono bg-gray-100 dark:bg-gray-700 px-1 rounded">{p.barcode}</span>}
                             <span>#{p.id}</span>
                           </div>
                         </div>
                         <div className="text-left shrink-0">
-                          <p className="text-sm font-semibold text-primary-600 dark:text-primary-400">
+                          <p className="text-xs sm:text-sm font-semibold text-primary-600 dark:text-primary-400">
                             {p.selling_price > 0 ? formatCurrency(p.selling_price) : 'بدون سعر'}
                           </p>
-                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                          <p className="text-[10px] sm:text-xs text-gray-500 dark:text-gray-400 mt-0.5">
                             المخزون: <span className="font-semibold">{p.unit_type === 'bulk' ? `${displayStock} كجم` : displayStock}</span>
                           </p>
                         </div>
@@ -463,7 +501,7 @@ export default function Dashboard() {
                 )}
               </div>
             )}
-            <p className="mt-2 text-xs text-center text-gray-400 dark:text-gray-500">
+            <p className="mt-1.5 text-[10px] sm:text-xs text-center text-gray-400 dark:text-gray-500">
               {searchQuery.trim().length >= 2 ? 'اضغط Enter للذهاب لأول نتيجة' : 'الباركود يُكتشف تلقائياً من القارئ'}
             </p>
           </div>

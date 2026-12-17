@@ -5,11 +5,13 @@ import {
 } from 'https://deno.land/x/djwt@v3.0.2/mod.ts'
 import pg from 'npm:pg@8.13.1'
 import { createInvoiceInternal, insertPaymentWithRouting, replaceInvoiceInternal } from './invoice_logic.ts'
+import { createDebtReallocation, reallocationHistory, reallocationTotals, addReallocationsToStatement } from './debt_reallocation.js'
+import { addReturnsToStatement, getStatementReturns } from './statement_returns.js'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers':
-    'authorization, x-client-info, apikey, content-type',
+    'authorization, x-client-info, apikey, content-type, x-access-token',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
 }
 
@@ -353,9 +355,17 @@ function normalizeRegisterPaymentMethod(raw: unknown):
 }
 
 async function requireAuth(req: Request) {
-  const token = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '')
+  // Frontend sends custom JWT in X-Access-Token header (Authorization carries the anon key for gateway)
+  const token = req.headers.get('x-access-token') || req.headers.get('authorization')?.replace(/^Bearer\s+/i, '')
   if (!token) throw Object.assign(new Error('Unauthorized'), { status: 401 })
   return await verifyJWT(token)
+}
+
+function requireAdminRole(auth: Record<string, unknown>, message = 'غير مصرح بإدارة المخازن') {
+  const role = String(auth.role || (auth.user_metadata as any)?.role || '')
+  if (role !== 'super_admin' && role !== 'admin') {
+    throw Object.assign(new Error(message), { status: 403 })
+  }
 }
 
 async function rpc(name: string, args: unknown[]) {
@@ -455,6 +465,10 @@ async function buildAccountStatement(params: {
   barnId?: number
   from?: string
   to?: string
+  cycleId?: number
+  carryIn?: number
+  returnFrom?: string
+  returnTo?: string
 }) {
   const { clientId, barnId } = params
   const from = params.from?.trim()
@@ -471,6 +485,11 @@ async function buildAccountStatement(params: {
     baseArgs.push(barnId)
     whereInvoicesBase.push(`i.barn_id = $${baseArgs.length}`)
     wherePaymentsBase.push(`p.barn_id = $${baseArgs.length}`)
+  }
+  if (params.cycleId != null) {
+    baseArgs.push(params.cycleId)
+    whereInvoicesBase.push(`i.barn_billing_cycle_id = $${baseArgs.length}`)
+    wherePaymentsBase.push(`p.barn_billing_cycle_id = $${baseArgs.length}`)
   }
   const rangeArgs = [...baseArgs]
   const whereInvoices = [...whereInvoicesBase]
@@ -497,6 +516,7 @@ async function buildAccountStatement(params: {
   }
 
   const openingArgs = [...baseArgs]
+  if (params.cycleId != null) opening = Number(params.carryIn ?? 0)
   if (from) {
     openingArgs.push(from)
     const cutoffPos = openingArgs.length
@@ -537,16 +557,17 @@ async function buildAccountStatement(params: {
 
   const invRows = inv.rows as Array<Record<string, unknown>>
   const invIds = invRows.map((r) => Number(r.invoice_id)).filter((id) => Number.isFinite(id))
-  const itemsByInvoice = new Map<number, Array<{ product_name: string; quantity: number; total_price: number }>>()
+  const itemsByInvoice = new Map<number, Array<{ id: number; product_name: string; quantity: number; total_price: number }>>()
   if (invIds.length > 0) {
     const itemOut = await query(
-      `select invoice_id, product_name, quantity, total_price from invoice_items where invoice_id = any($1::int[])`,
+      `select id, invoice_id, product_name, quantity, total_price from invoice_items where invoice_id = any($1::int[])`,
       [invIds],
     )
     for (const it of itemOut.rows as Array<Record<string, unknown>>) {
       const iid = Number(it.invoice_id)
       if (!itemsByInvoice.has(iid)) itemsByInvoice.set(iid, [])
       itemsByInvoice.get(iid)!.push({
+        id: Number(it.id),
         product_name: String(it.product_name ?? ''),
         quantity: Number(it.quantity) || 0,
         total_price: Number(it.total_price) || 0,
@@ -661,7 +682,11 @@ async function buildAccountStatement(params: {
     outRows.push(row)
   }
 
-  return { opening_balance: opening, closing_balance: runningBalance, rows: outRows }
+  const statement = await addReallocationsToStatement(query, { opening_balance: opening, closing_balance: runningBalance, rows: outRows }, params)
+  const returns = await getStatementReturns(query, { clientId, barnId })
+  return addReturnsToStatement(statement, returns, {
+    from: params.returnFrom ?? from, to: params.returnTo ?? to, openingIncludesNetInvoices: params.cycleId == null,
+  })
 }
 
 async function buildSupplierAccountStatement(params: {
@@ -1006,8 +1031,95 @@ Deno.serve(async (req) => {
 
     if (method === 'GET' && path === '/warehouses') {
       await requireAuth(req)
-      const out = await query('select * from warehouses order by id asc')
+      const out = await query('select * from warehouses where is_active = true order by id asc')
       return send(200, out.rows)
+    }
+
+    if (method === 'POST' && path === '/warehouses') {
+      const auth = await requireAuth(req) as Record<string, unknown>
+      requireAdminRole(auth)
+      const body = await parseJson(req) as Record<string, unknown>
+      const nameAr = String(body.name_ar ?? '').trim()
+      const nameEn = String(body.name_en ?? '').trim() || null
+      if (!nameAr) return send(400, { message: 'اسم المخزن مطلوب' })
+      if (nameAr.length > 80) return send(400, { message: 'اسم المخزن طويل جداً' })
+
+      const row = await transaction(async (q) => {
+        await q("select pg_advisory_xact_lock(hashtext('warehouses:create'))")
+        const existing = await q(
+          'select id, name_ar, name_en, is_active from warehouses where lower(trim(name_ar)) = lower($1) limit 1',
+          [nameAr],
+        )
+        if (existing.rows?.[0]) {
+          if (existing.rows[0].is_active) {
+            throw Object.assign(new Error('يوجد مخزن نشط بهذا الاسم بالفعل'), { status: 409 })
+          }
+          const restored = await q(
+            `update warehouses
+             set is_active = true, name_en = coalesce($2, name_en)
+             where id = $1
+             returning id, name_ar, name_en, is_active`,
+            [existing.rows[0].id, nameEn],
+          )
+          return restored.rows[0]
+        }
+        const inserted = await q(
+          `insert into warehouses (id, name_ar, name_en, is_active)
+           select coalesce(max(id), 0) + 1, $1, $2, true from warehouses
+           returning id, name_ar, name_en, is_active`,
+          [nameAr, nameEn],
+        )
+        return inserted.rows[0]
+      })
+      return send(201, row)
+    }
+
+    const warehouseById = path.match(/^\/warehouses\/(\d+)$/)
+    if (method === 'DELETE' && warehouseById) {
+      const auth = await requireAuth(req) as Record<string, unknown>
+      requireAdminRole(auth)
+      const id = Number(warehouseById[1])
+      const result = await transaction(async (q) => {
+        const warehouse = await q(
+          'select id, name_ar, is_active from warehouses where id = $1 for update',
+          [id],
+        )
+        if (!warehouse.rows?.[0] || !warehouse.rows[0].is_active) {
+          throw Object.assign(new Error('المخزن غير موجود أو غير نشط'), { status: 404 })
+        }
+        const activeCount = await q(
+          'select count(*)::int as count from warehouses where is_active = true',
+        )
+        if (Number(activeCount.rows?.[0]?.count ?? 0) <= 1) {
+          throw Object.assign(new Error('لا يمكن حذف آخر مخزن نشط في النظام'), { status: 409 })
+        }
+        const stock = await q(
+          `select coalesce(sum(
+             case when coalesce(unit_type, 'piece') = 'bulk'
+               then coalesce(kg_remaining, 0)
+               else coalesce(quantity, 0)
+             end
+           ), 0)::numeric as quantity
+           from product_batches
+           where warehouse_id = $1`,
+          [id],
+        )
+        if (Number(stock.rows?.[0]?.quantity ?? 0) > 0) {
+          throw Object.assign(
+            new Error('لا يمكن حذف مخزن يحتوي على رصيد. انقل المخزون أولاً ثم حاول مرة أخرى.'),
+            { status: 409 },
+          )
+        }
+        await q('update warehouses set is_active = false where id = $1', [id])
+        const replacement = await q(
+          'select id from warehouses where is_active = true order by id asc limit 1',
+        )
+        return {
+          deleted_id: id,
+          replacement_id: Number(replacement.rows[0].id),
+        }
+      })
+      return send(200, result)
     }
 
     const whStockMap = path.match(/^\/warehouses\/(\d+)\/stock-map$/)
@@ -1120,7 +1232,12 @@ Deno.serve(async (req) => {
 
     if (method === 'GET' && path === '/categories/options') {
       await requireAuth(req)
-      const out = await query("select distinct category as name_ar from products where category is not null and category != '' order by category asc")
+      const out = await query(`
+        select name_ar from categories where name_ar is not null and name_ar <> ''
+        union
+        select category as name_ar from products where category is not null and category <> ''
+        order by name_ar
+      `)
       return send(200, out.rows.map((r) => (r as { name_ar: string }).name_ar))
     }
 
@@ -1130,7 +1247,7 @@ Deno.serve(async (req) => {
       const name = String(body.name_ar || '').trim()
       if (!name) return send(400, { message: 'الاسم مطلوب' })
       const out = await query(
-        'insert into categories (name_ar, created_at) values ($1, now()) returning id, name_ar',
+        'insert into categories (name_ar) values ($1) returning id, name_ar',
         [name],
       )
       return send(200, out.rows?.[0] ?? { id: null, name_ar: name })
@@ -1195,8 +1312,8 @@ Deno.serve(async (req) => {
       const body = await parseJson(req) as Record<string, unknown>
       const out = await query(
         `insert into clients
-         (name, phone, location, initial_debt, notes, favorite, pinned, created_at, updated_at)
-         values ($1,$2,$3,$4,$5,false,false,now(),now())
+         (name, phone, location, initial_debt, notes, credit_limit, favorite, pinned, created_at, updated_at)
+         values ($1,$2,$3,$4,$5,$6,false,false,now(),now())
          returning *`,
         [
           String(body.name || ''),
@@ -1204,6 +1321,7 @@ Deno.serve(async (req) => {
           body.location ?? null,
           Number(body.initial_debt ?? 0),
           body.notes ?? null,
+          Number(body.credit_limit ?? 0),
         ],
       )
       return send(200, out.rows?.[0])
@@ -1221,6 +1339,7 @@ Deno.serve(async (req) => {
       if (body.location !== undefined) add('location', body.location)
       if (body.initial_debt !== undefined) add('initial_debt', Number(body.initial_debt))
       if (body.notes !== undefined) add('notes', body.notes)
+      if (body.credit_limit !== undefined) add('credit_limit', Number(body.credit_limit))
       if (!fields.length) {
         const cur = await query('select * from clients where id = $1 limit 1', [id])
         return send(200, cur.rows?.[0])
@@ -1245,12 +1364,31 @@ Deno.serve(async (req) => {
       const auth = await requireAuth(req) as Record<string, unknown>
       const role = String(auth.role || (auth.user_metadata as any)?.role || '')
       const out = await query(
-        `SELECT b.*, c.display_name AS client_name
+        `SELECT b.*,
+         c.name AS client_name,
+         COALESCE((SELECT SUM(GREATEST(delta,0)) FROM barn_debt_movements WHERE barn_id=b.id),0) AS reallocated_in,
+         COALESCE((SELECT SUM(GREATEST(-delta,0)) FROM barn_debt_movements WHERE barn_id=b.id),0) AS reallocated_out,
+         COALESCE((SELECT SUM(total_amount) FROM invoices i WHERE i.barn_id = b.id AND COALESCE(i.invoice_lifecycle,'active') != 'cancelled'), 0) AS inv_total,
+         COALESCE((SELECT SUM(CASE WHEN COALESCE(p.payment_method,'') IN ('deferred','آجل','credit') THEN 0 ELSE p.amount END) FROM payments p WHERE p.barn_id = b.id), 0) AS paid
          FROM barns b
          LEFT JOIN clients c ON c.id = b.client_id
          ORDER BY b.name ASC`
       )
-      const list = out.rows
+      const list = out.rows.map((row: any) => {
+        const invTotal = Number(row.inv_total ?? 0)
+        const paid = Number(row.paid ?? 0)
+        const initialDebt = Number(row.initial_debt ?? 0)
+        const totalAccount = initialDebt + invTotal
+        return {
+          ...row,
+          client_name: row.client_name,
+          total_account: totalAccount,
+          total_paid: paid,
+          reallocated_in: Number(row.reallocated_in),
+          reallocated_out: Number(row.reallocated_out),
+          balance: totalAccount - paid + Number(row.reallocated_in) - Number(row.reallocated_out),
+        }
+      })
       if (role === 'staff') {
         return send(
           200,
@@ -1271,6 +1409,8 @@ Deno.serve(async (req) => {
       const cid = Number(getClientBarns[1])
       const out = await query(
         `SELECT b.*,
+        COALESCE((SELECT SUM(GREATEST(delta,0)) FROM barn_debt_movements WHERE barn_id=b.id),0) AS reallocated_in,
+        COALESCE((SELECT SUM(GREATEST(-delta,0)) FROM barn_debt_movements WHERE barn_id=b.id),0) AS reallocated_out,
            COALESCE((SELECT SUM(total_amount) FROM invoices i WHERE i.barn_id = b.id AND COALESCE(i.invoice_lifecycle,'active') != 'cancelled'), 0) AS inv_total,
            COALESCE((SELECT SUM(CASE WHEN COALESCE(p.payment_method,'') IN ('deferred','آجل','credit') THEN 0 ELSE p.amount END) FROM payments p WHERE p.barn_id = b.id), 0) AS paid
          FROM barns b
@@ -1289,7 +1429,7 @@ Deno.serve(async (req) => {
             ...row,
             total_account: totalAccount,
             total_paid: paid,
-            balance: totalAccount - paid,
+            balance: totalAccount - paid + Number(row.reallocated_in) - Number(row.reallocated_out),
           }
         })
       )
@@ -1426,10 +1566,21 @@ Deno.serve(async (req) => {
       })
     }
 
+    const reallocateBarn = path.match(/^\/barns\/(\d+)\/debt-reallocations$/)
+    if (reallocateBarn && (method === 'POST' || method === 'GET')) {
+      const auth = await requireAuth(req)
+      const role = String(auth.role || auth.user_metadata?.role || '')
+      if (!['admin', 'super_admin'].includes(role)) return send(403, { message: 'غير مصرح بإحلال العنبر' })
+      const barnId = Number(reallocateBarn[1])
+      if (method === 'GET') return send(200, await reallocationHistory(query, barnId))
+      return send(200, await createDebtReallocation(query, barnId, await parseJson(req), auth.sub || auth.id))
+    }
+
     const getBarnBalance = path.match(/^\/barns\/(\d+)\/balance$/)
     if (method === 'GET' && getBarnBalance) {
       await requireAuth(req)
       const bid = Number(getBarnBalance[1])
+      const transfers = await reallocationTotals(query, bid)
 
       const checkBarn = await query('select id from barns where id = $1 limit 1', [bid])
       if (!checkBarn.rows?.[0]) {
@@ -1481,7 +1632,8 @@ Deno.serve(async (req) => {
       return send(200, {
         total_account: totalAccount,
         total_paid: paid,
-        balance: totalAccount - paid,
+        balance: totalAccount - paid + transfers.reallocated_in - transfers.reallocated_out,
+        ...transfers,
         profit,
       })
     }
@@ -1491,6 +1643,8 @@ Deno.serve(async (req) => {
       await requireAuth(req)
       const out = await query(
         `SELECT b.*,
+        COALESCE((SELECT SUM(GREATEST(delta,0)) FROM barn_debt_movements WHERE barn_id=b.id),0) AS reallocated_in,
+        COALESCE((SELECT SUM(GREATEST(-delta,0)) FROM barn_debt_movements WHERE barn_id=b.id),0) AS reallocated_out,
            COALESCE((SELECT SUM(total_amount) FROM invoices i WHERE i.barn_id = b.id AND COALESCE(i.invoice_lifecycle,'active') != 'cancelled'), 0) AS inv_total,
            COALESCE((SELECT SUM(CASE WHEN COALESCE(p.payment_method,'') IN ('deferred','آجل','credit') THEN 0 ELSE p.amount END) FROM payments p WHERE p.barn_id = b.id), 0) AS paid
          FROM barns b
@@ -1506,13 +1660,13 @@ Deno.serve(async (req) => {
       const totalAccount = initialDebt + invTotal
       row.total_account = totalAccount
       row.total_paid = paid
-      row.balance = totalAccount - paid
+      row.balance = totalAccount - paid + Number(row.reallocated_in) - Number(row.reallocated_out)
       
       return send(200, row)
     }
 
     if (method === 'PATCH' && getBarn) {
-      await requireAuth(req)
+      const auth = await requireAuth(req)
       const id = Number(getBarn[1])
       const body = await parseJson(req) as Record<string, unknown>
       const fields: string[] = []
@@ -1520,6 +1674,11 @@ Deno.serve(async (req) => {
       const add = (k: string, v: unknown) => { vals.push(v); fields.push(`${k} = $${vals.length}`) }
       if (body.name !== undefined) add('name', body.name)
       if (body.initial_debt !== undefined) add('initial_debt', Number(body.initial_debt))
+      if (body.archived !== undefined) {
+        requireAdminRole(auth, 'غير مصرح بإدارة أرشيف العنابر')
+        if (typeof body.archived !== 'boolean') return send(400, { message: 'حالة الأرشفة غير صالحة' })
+        add('archived_at', body.archived ? new Date().toISOString() : null)
+      }
       if (!fields.length) {
         const cur = await query('select * from barns where id = $1 limit 1', [id])
         return send(200, cur.rows?.[0])
@@ -1553,10 +1712,36 @@ Deno.serve(async (req) => {
       await requireAuth(req)
       const cid = Number(startClientCycle[1])
       const body = await parseJson(req) as Record<string, unknown>
+
+      // Prevent starting a new cycle if one is already open
+      const existingOpen = await query(
+        'select id from client_billing_cycles where client_id = $1 and ended_at is null order by id desc limit 1',
+        [cid]
+      )
+      if (existingOpen.rows?.length) {
+        return send(400, { message: 'يوجد دورة محاسبية مفتوحة بالفعل لهذا العميل' })
+      }
+
+      let carryIn = body.carry_in
+      if (carryIn === undefined || carryIn === null) {
+        const balRes = await query(
+          `select
+             coalesce((select initial_debt from clients where id = $1),0) + coalesce((select sum(initial_debt) from barns where client_id = $1), 0) as initial_debt,
+             coalesce((select sum(total_amount) from invoices where client_id = $1 and coalesce(invoice_lifecycle,'active') != 'cancelled'), 0) as inv_total,
+             coalesce((select sum(case when coalesce(payment_method,'') in ('deferred', 'آجل', 'credit') then 0 else amount end) from payments where client_id = $1), 0) as paid`,
+          [cid]
+        )
+        const row = balRes.rows?.[0]
+        const initialDebt = Number(row?.initial_debt ?? 0)
+        const invTotal = Number(row?.inv_total ?? 0)
+        const paid = Number(row?.paid ?? 0)
+        carryIn = initialDebt + invTotal - paid
+      }
+
       const out = await query(
-        `insert into client_billing_cycles (client_id, started_at, carry_in, created_at, updated_at)
-         values ($1, coalesce($2::timestamptz, now()), $3, now(), now()) returning *`,
-        [cid, body.started_at ?? null, Number(body.carry_in ?? 0)],
+        `insert into client_billing_cycles (client_id, started_at, carry_in, created_at)
+         values ($1, coalesce($2::timestamptz, now()), $3, now()) returning *`,
+        [cid, body.started_at ?? null, Number(carryIn)],
       )
       return send(200, out.rows?.[0])
     }
@@ -1566,13 +1751,36 @@ Deno.serve(async (req) => {
       await requireAuth(req)
       const cid = Number(endClientCycle[1])
       const body = await parseJson(req) as Record<string, unknown>
+
+      // Find the open cycle
+      const openRes = await query(
+        'select * from client_billing_cycles where client_id = $1 and ended_at is null order by id desc limit 1',
+        [cid]
+      )
+      const openCycle = openRes.rows?.[0] as Record<string, unknown> | undefined
+      if (!openCycle) return send(400, { message: 'لا توجد دورة محاسبية مفتوحة' })
+
+      // Calculate carryover_out: carry_in + invoices - payments
+      const balRes = await query(
+        `select
+           coalesce(sum(case when t.type = 'invoice' then t.amount else 0 end), 0) as inv_total,
+           coalesce(sum(case when t.type = 'payment' then t.amount else 0 end), 0) as pay_total
+         from (
+           select 'invoice' as type, total_amount as amount from invoices where billing_cycle_id = $1 and coalesce(invoice_lifecycle,'active') != 'cancelled'
+           union all
+           select 'payment' as type, amount from payments where billing_cycle_id = $1
+         ) t`,
+        [openCycle.id]
+      )
+      const invTotal = Number(balRes.rows?.[0]?.inv_total ?? 0)
+      const payTotal = Number(balRes.rows?.[0]?.pay_total ?? 0)
+      const carryoverOut = Number(openCycle.carry_in ?? 0) + invTotal - payTotal
+
       const out = await query(
         `update client_billing_cycles
-         set ended_at = coalesce($1::timestamptz, now()), updated_at = now()
-         where id = (
-           select id from client_billing_cycles where client_id = $2 and ended_at is null order by id desc limit 1
-         ) returning *`,
-        [body.ended_at ?? null, cid],
+         set ended_at = coalesce($1::timestamptz, now()), carryover_out = $2, closed_at = now()
+         where id = $3 returning *`,
+        [body.ended_at ?? null, carryoverOut, openCycle.id],
       )
       return send(200, out.rows?.[0] ?? null)
     }
@@ -1588,33 +1796,18 @@ Deno.serve(async (req) => {
       return send(200, { data: list.rows, open_cycle_id: open.rows?.[0]?.id ?? null })
     }
 
-    const startBarnCycle = path.match(/^\/barns\/(\d+)\/billing-cycles\/start$/)
-    if (method === 'POST' && startBarnCycle) {
-      await requireAuth(req)
-      const bid = Number(startBarnCycle[1])
-      const body = await parseJson(req) as Record<string, unknown>
-      const out = await query(
-        `insert into barn_billing_cycles (barn_id, started_at, carry_in, created_at, updated_at)
-         values ($1, coalesce($2::timestamptz, now()), $3, now(), now()) returning *`,
-        [bid, body.started_at ?? null, Number(body.carry_in ?? 0)],
-      )
-      return send(200, out.rows?.[0])
-    }
-
-    const endBarnCycle = path.match(/^\/barns\/(\d+)\/billing-cycles\/end$/)
-    if (method === 'POST' && endBarnCycle) {
-      await requireAuth(req)
-      const bid = Number(endBarnCycle[1])
-      const body = await parseJson(req) as Record<string, unknown>
-      const out = await query(
-        `update barn_billing_cycles
-         set ended_at = coalesce($1::timestamptz, now()), updated_at = now()
-         where id = (
-           select id from barn_billing_cycles where barn_id = $2 and ended_at is null order by id desc limit 1
-         ) returning *`,
-        [body.ended_at ?? null, bid],
-      )
-      return send(200, out.rows?.[0] ?? null)
+    const changeBarnCycle = path.match(/^\/barns\/(\d+)\/billing-cycles\/(start|end|close-and-start)$/)
+    if (method === 'POST' && changeBarnCycle) {
+      const auth = await requireAuth(req)
+      requireAdminRole(auth)
+      const body = await parseJson(req)
+      try {
+        const result = await query('select change_barn_billing_cycle($1,$2,$3::jsonb) as result', [Number(changeBarnCycle[1]), changeBarnCycle[2], JSON.stringify(body)])
+        return send(200, result.rows[0].result)
+      } catch (e) {
+        if (e.code === '22023') return send(400, { message: e.message })
+        throw e
+      }
     }
 
     if (method === 'GET' && path === '/products') {
@@ -1722,11 +1915,17 @@ Deno.serve(async (req) => {
           }
         }
         if (expired) {
-          if (warehouse_id) {
-            where.push(`(p.expiry_date is not null and p.expiry_date != '9999-12-31' and p.expiry_date < now()::date) or exists (select 1 from product_batches b where b.product_id = p.id and b.warehouse_id = ${addWhereParam(Number(warehouse_id))} and b.expiry_date is not null and b.expiry_date != '9999-12-31' and b.expiry_date < now()::date and coalesce(b.quantity,0) > 0)`)
-          } else {
-            where.push(`(p.expiry_date is not null and p.expiry_date != '9999-12-31' and p.expiry_date < now()::date) or exists (select 1 from product_batches b where b.product_id = p.id and b.expiry_date is not null and b.expiry_date != '9999-12-31' and b.expiry_date < now()::date and coalesce(b.quantity,0) > 0)`)
-          }
+          const warehouseCondition = warehouse_id ? `and b.warehouse_id = ${addWhereParam(Number(warehouse_id))}` : ''
+          where.push(`(
+            (p.expiry_date is not null and p.expiry_date != '9999-12-31' and p.expiry_date < now()::date)
+            or exists (
+              select 1 from product_batches b
+              where b.product_id = p.id ${warehouseCondition}
+                and b.expiry_date is not null and b.expiry_date != '9999-12-31'
+                and b.expiry_date < now()::date
+                and (case when b.unit_type = 'bulk' then b.kg_remaining else b.quantity end) > 0
+            )
+          )`)
         }
         if (idsParam) {
           const idList = idsParam.split(',').map(Number).filter(n => !isNaN(n))
@@ -1804,7 +2003,9 @@ Deno.serve(async (req) => {
         ), 0) as warehouse_stock`
 
         wsJoin = `left join lateral (
-          select coalesce(sum(case when pb.unit_type = 'bulk' then pb.kg_remaining else pb.quantity end), 0) as batch_total_quantity
+          select coalesce(sum(case when pb.unit_type = 'bulk' then pb.kg_remaining else pb.quantity end), 0) as batch_total_quantity,
+                 min(case when (case when pb.unit_type = 'bulk' then pb.kg_remaining else pb.quantity end) > 0
+                          then pb.expiry_date end) as report_expiry_date
           from product_batches pb
           where pb.product_id = p.id
             and pb.expiry_date is not null and pb.expiry_date != '9999-12-31' 
@@ -1821,7 +2022,9 @@ Deno.serve(async (req) => {
         ), 0) as warehouse_stock`
 
         wsJoin = `left join lateral (
-          select coalesce(sum(case when pb.unit_type = 'bulk' then pb.kg_remaining else pb.quantity end), 0) as batch_total_quantity
+          select coalesce(sum(case when pb.unit_type = 'bulk' then pb.kg_remaining else pb.quantity end), 0) as batch_total_quantity,
+                 min(case when (case when pb.unit_type = 'bulk' then pb.kg_remaining else pb.quantity end) > 0
+                          then pb.expiry_date end) as report_expiry_date
           from product_batches pb
           where pb.product_id = p.id
             and pb.expiry_date is not null and pb.expiry_date != '9999-12-31' 
@@ -1842,6 +2045,9 @@ Deno.serve(async (req) => {
            b.selling_price_min,
            b.selling_price_max,
            b.nearest_expiry,
+           ${expiring ? 'ws.report_expiry_date::text' : expired
+             ? `coalesce(ws.report_expiry_date, case when p.expiry_date < now()::date then p.expiry_date end)::text`
+             : 'null'} as report_expiry_date,
            coalesce(bi.bulk_bag_count, 0) as bulk_bag_count,
            coalesce(bi.bulk_open_bag_low, false) as bulk_open_bag_low
          from products p
@@ -2782,7 +2988,10 @@ Deno.serve(async (req) => {
 
     if (method === 'GET' && path === '/invoices') {
       await requireAuth(req)
-      const limit = Math.min(Number(url.searchParams.get('limit') || 50), 200)
+      const limit = Math.max(1, Math.min(parseInt(url.searchParams.get('limit') || '', 10) || 50, 200))
+      const paginated = url.searchParams.has('page')
+      const page = Math.max(1, parseInt(url.searchParams.get('page') || '', 10) || 1)
+      const offset = Number.isSafeInteger((page - 1) * limit) ? (page - 1) * limit : 0
       const status = (url.searchParams.get('status') || '').trim()
       const paymentMethod = (url.searchParams.get('payment_method') || '').trim()
       const warehouseId = url.searchParams.get('warehouse_id')
@@ -2836,8 +3045,8 @@ Deno.serve(async (req) => {
         where.push(`invoices.id = $${args.length}`)
       }
       if (search) {
-        args.push(`%${search}%`)
-        where.push(`(b.name ilike $${args.length} or invoices.customer_name ilike $${args.length} or cast(invoices.id as text) ilike $${args.length})`)
+        args.push(`%${normalizeArabicNumbers(search)}%`)
+        where.push(`(translate(b.name, '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٪', '01234567890123456789%') ilike $${args.length} or translate(invoices.customer_name, '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٪', '01234567890123456789%') ilike $${args.length} or cast(invoices.id as text) ilike $${args.length})`)
       }
       if (from) {
         args.push(from)
@@ -2848,22 +3057,20 @@ Deno.serve(async (req) => {
         where.push(`(invoices.created_at AT TIME ZONE 'Africa/Cairo')::date <= $${args.length}::date`)
       }
       const whereSql = where.length ? `where ${where.join(' and ')}` : ''
-      args.push(limit)
+      const source = `from invoices left join barns b on b.id = invoices.barn_id ${whereSql}`
+      const count = paginated ? await query(`select count(*) as total ${source}`, args) : null
       const out = await query(
-        `select invoices.*, b.name as barn_name
-         from invoices
-         left join barns b on b.id = invoices.barn_id
-         ${whereSql}
+        `select invoices.*, b.name as barn_name ${source}
          order by invoices.id desc
-         limit $${args.length}`,
-        args,
+         limit $${args.length + 1} offset $${args.length + 2}`,
+        [...args, limit, offset],
       )
       const invoices = out.rows as Array<Record<string, unknown>>
       for (const inv of invoices) {
         const items = await query('select * from invoice_items where invoice_id = $1 order by id asc', [inv.id])
         inv.items = items.rows
       }
-      return send(200, { data: invoices, total: invoices.length })
+      return send(200, { data: invoices, total: count ? Number(count.rows[0].total) : invoices.length })
     }
 
     const invoiceById = path.match(/^\/invoices\/(\d+)$/)
@@ -2911,7 +3118,7 @@ Deno.serve(async (req) => {
              case
                when inv.barn_id is null then null
                else (
-                 coalesce((select br.initial_debt from barns br where br.id = inv.barn_id), 0) +
+                 coalesce((select br.initial_debt from barns br where br.id = inv.barn_id), 0) + barn_reallocation_net(inv.barn_id, inv.created_at) +
                  coalesce((
                    select sum(i2.total_amount) from invoices i2
                    where i2.barn_id = inv.barn_id
@@ -2931,7 +3138,7 @@ Deno.serve(async (req) => {
              case
                when inv.barn_id is null then null
                else (
-                 coalesce((select br.initial_debt from barns br where br.id = inv.barn_id), 0) +
+                 coalesce((select br.initial_debt from barns br where br.id = inv.barn_id), 0) + barn_reallocation_net(inv.barn_id, inv.created_at) +
                  coalesce((
                    select sum(i2.total_amount) from invoices i2
                    where i2.barn_id = inv.barn_id
@@ -3044,7 +3251,7 @@ Deno.serve(async (req) => {
              case
                when coalesce(p.barn_id, pinv.barn_id) is null then null
                else (
-                 coalesce((select br.initial_debt from barns br where br.id = coalesce(p.barn_id, pinv.barn_id)), 0) +
+                 coalesce((select br.initial_debt from barns br where br.id = coalesce(p.barn_id, pinv.barn_id)), 0) + barn_reallocation_net(coalesce(p.barn_id, pinv.barn_id), coalesce(p.created_at, p.payment_date::timestamptz)) +
                  coalesce((
                    select sum(i.total_amount) from invoices i
                    where i.barn_id = coalesce(p.barn_id, pinv.barn_id)
@@ -3071,7 +3278,7 @@ Deno.serve(async (req) => {
                when coalesce(p.barn_id, pinv.barn_id) is null then null
                when coalesce(p.payment_method, '') in ('deferred', 'آجل', 'credit') then
                  (
-                   coalesce((select br.initial_debt from barns br where br.id = coalesce(p.barn_id, pinv.barn_id)), 0) +
+                   coalesce((select br.initial_debt from barns br where br.id = coalesce(p.barn_id, pinv.barn_id)), 0) + barn_reallocation_net(coalesce(p.barn_id, pinv.barn_id), coalesce(p.created_at, p.payment_date::timestamptz)) +
                    coalesce((
                      select sum(i.total_amount) from invoices i
                      where i.barn_id = coalesce(p.barn_id, pinv.barn_id)
@@ -3093,7 +3300,7 @@ Deno.serve(async (req) => {
                  )::float8
                else
                  (
-                   coalesce((select br.initial_debt from barns br where br.id = coalesce(p.barn_id, pinv.barn_id)), 0) +
+                   coalesce((select br.initial_debt from barns br where br.id = coalesce(p.barn_id, pinv.barn_id)), 0) + barn_reallocation_net(coalesce(p.barn_id, pinv.barn_id), coalesce(p.created_at, p.payment_date::timestamptz)) +
                    coalesce((
                      select sum(i.total_amount) from invoices i
                      where i.barn_id = coalesce(p.barn_id, pinv.barn_id)
@@ -3128,9 +3335,146 @@ Deno.serve(async (req) => {
       return send(200, row)
     }
 
+    if (method === 'DELETE' && paymentById) {
+      const auth = await requireAuth(req) as Record<string, unknown>
+      const id = Number(paymentById[1])
+
+      const cur = await query('select * from payments where id = $1 limit 1', [id])
+      const payment = cur.rows?.[0]
+      if (!payment) return send(404, { message: 'الدفعة غير موجودة' })
+
+      if (payment.invoice_id !== null) {
+        return send(400, { message: 'لا يمكن حذف دفعة مرتبطة بفاتورة مباشرة.' })
+      }
+
+      await transaction(async (q) => {
+        // 1. Revert side effects
+        if (payment.payment_method === 'cash') {
+          await q("delete from safe_transactions where reference_type = 'payment' and reference_id = $1", [id])
+        } else if (payment.payment_method === 'vodafone_cash' || payment.payment_method === 'instapay') {
+          await q("delete from wallet_transactions where reference_type = 'payment' and reference_id = $1", [id])
+        } else if (payment.payment_method === 'discount') {
+          if (payment.client_id) {
+            await q(
+              'UPDATE clients SET total_profit = COALESCE(total_profit, 0) + $1 WHERE id = $2',
+              [payment.amount, payment.client_id]
+            )
+          }
+          if (payment.barn_id) {
+            await q(
+              'UPDATE barns SET total_profit = COALESCE(total_profit, 0) + $1 WHERE id = $2',
+              [payment.amount, payment.barn_id]
+            )
+          }
+        }
+
+        // 2. Delete payment itself
+        await q('delete from payments where id = $1', [id])
+      })
+
+      return send(204, {})
+    }
+
+    if (method === 'PATCH' && paymentById) {
+      const auth = await requireAuth(req) as Record<string, unknown>
+      const id = Number(paymentById[1])
+      const body = await parseJson(req) as Record<string, unknown>
+
+      const cur = await query('select * from payments where id = $1 limit 1', [id])
+      const payment = cur.rows?.[0]
+      if (!payment) return send(404, { message: 'الدفعة غير موجودة' })
+
+      if (payment.invoice_id !== null) {
+        return send(400, { message: 'لا يمكن تعديل دفعة مرتبطة بفاتورة مباشرة.' })
+      }
+
+      const newClientId = body.client_id !== undefined ? (body.client_id !== null ? Number(body.client_id) : null) : payment.client_id
+      const newBarnId = body.barn_id !== undefined ? (body.barn_id !== null ? Number(body.barn_id) : null) : payment.barn_id
+      const newAmount = body.amount !== undefined ? Number(body.amount) : Number(payment.amount)
+      const newPaymentMethod = body.payment_method !== undefined ? String(body.payment_method) : payment.payment_method
+      const newNotes = body.notes !== undefined ? (body.notes !== null ? String(body.notes) : null) : payment.notes
+      const newPaymentDate = body.payment_date !== undefined ? String(body.payment_date) : payment.payment_date
+      const newWalletId = body.wallet_id !== undefined ? (body.wallet_id !== null ? Number(body.wallet_id) : null) : payment.wallet_id
+
+      const pm = normalizeRegisterPaymentMethod(newPaymentMethod)
+      if (!pm.ok) return send(400, { message: pm.message })
+
+      const updatedRow = await transaction(async (q) => {
+        // 1. Revert old side effects
+        if (payment.payment_method === 'cash') {
+          await q("delete from safe_transactions where reference_type = 'payment' and reference_id = $1", [id])
+        } else if (payment.payment_method === 'vodafone_cash' || payment.payment_method === 'instapay') {
+          await q("delete from wallet_transactions where reference_type = 'payment' and reference_id = $1", [id])
+        } else if (payment.payment_method === 'discount') {
+          if (payment.client_id) {
+            await q(
+              'UPDATE clients SET total_profit = COALESCE(total_profit, 0) + $1 WHERE id = $2',
+              [payment.amount, payment.client_id]
+            )
+          }
+          if (payment.barn_id) {
+            await q(
+              'UPDATE barns SET total_profit = COALESCE(total_profit, 0) + $1 WHERE id = $2',
+              [payment.amount, payment.barn_id]
+            )
+          }
+        }
+
+        // 2. Update payment itself
+        const updated = await q(
+          `UPDATE payments SET
+             client_id = $1,
+             barn_id = $2,
+             amount = $3,
+             payment_method = $4,
+             notes = $5,
+             payment_date = $6,
+             wallet_id = $7
+           WHERE id = $8
+           RETURNING *`,
+          [newClientId, newBarnId, newAmount, pm.value, newNotes, newPaymentDate, newWalletId, id]
+        )
+
+        // 3. Apply new side effects
+        if (pm.value === 'cash') {
+          await q(
+            `INSERT INTO safe_transactions (type, amount, reference_type, reference_id, created_at, created_by)
+             VALUES ('customer_payment_in', $1, 'payment', $2, NOW(), $3)`,
+            [newAmount, id, payment.created_by ?? String(auth.email || 'admin')]
+          )
+        } else if (pm.value === 'vodafone_cash' || pm.value === 'instapay') {
+          await q(
+            `INSERT INTO wallet_transactions (type, amount, wallet_id, reference_type, reference_id, created_at, created_by)
+             VALUES ('invoice_payment_in', $1, $2, 'payment', $3, NOW(), $4)`,
+            [newAmount, newWalletId, id, payment.created_by ?? String(auth.email || 'admin')]
+          )
+        } else if (pm.value === 'discount') {
+          if (newClientId) {
+            await q(
+              'UPDATE clients SET total_profit = GREATEST(0, COALESCE(total_profit, 0) - $1) WHERE id = $2',
+              [newAmount, newClientId]
+            )
+          }
+          if (newBarnId) {
+            await q(
+              'UPDATE barns SET total_profit = GREATEST(0, COALESCE(total_profit, 0) - $1) WHERE id = $2',
+              [newAmount, newBarnId]
+            )
+          }
+        }
+
+        return updated.rows?.[0]
+      })
+
+      return send(200, updatedRow)
+    }
+
     if (method === 'GET' && path === '/payments') {
       await requireAuth(req)
-      const limit = Math.min(Number(url.searchParams.get('limit') || 50), 200)
+      const limit = Math.max(1, Math.min(parseInt(url.searchParams.get('limit') || '', 10) || 50, 200))
+      const paginated = url.searchParams.has('page')
+      const page = Math.max(1, parseInt(url.searchParams.get('page') || '', 10) || 1)
+      const offset = Number.isSafeInteger((page - 1) * limit) ? (page - 1) * limit : 0
       const clientIdParam = url.searchParams.get('client_id')
       const barnIdParam = url.searchParams.get('barn_id')
       const paymentMethodParam = url.searchParams.get('payment_method')
@@ -3160,19 +3504,39 @@ Deno.serve(async (req) => {
         params.push(paymentMethodParam)
       }
 
-      const sql = `
-        select p.*, c.name as client_name, b.name as barn_name
-        from payments p
+      const search = normalizeArabicNumbers(url.searchParams.get('search') || '')
+      const from = url.searchParams.get('from')
+      const to = url.searchParams.get('to')
+      if (search) {
+        const position = paramIndex++
+        where += ` AND (
+          strpos(translate(lower(c.name), '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٪', '01234567890123456789%'), $${position}) > 0
+          OR strpos(translate(lower(b.name), '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٪', '01234567890123456789%'), $${position}) > 0
+          OR strpos(p.id::text, $${position}) > 0
+        )`
+        params.push(search)
+      }
+      if (from) {
+        where += ` AND p.payment_date >= $${paramIndex++}::date`
+        params.push(from)
+      }
+      if (to) {
+        where += ` AND p.payment_date <= $${paramIndex++}::date`
+        params.push(to)
+      }
+
+      const source = `from payments p
         left join clients c on c.id = p.client_id
         left join barns b on b.id = p.barn_id
-        ${where}
-        order by p.id desc
-        limit $${paramIndex++}
-      `
-      params.push(limit)
-
-      const out = await query(sql, params)
-      return send(200, { data: out.rows, total: out.rows.length })
+        ${where}`
+      const count = paginated ? await query(`select count(*) as total ${source}`, params) : null
+      const order = paginated ? 'p.payment_date desc, p.id desc' : 'p.id desc'
+      const out = await query(
+        `select p.*, c.name as client_name, b.name as barn_name ${source}
+         order by ${order} limit $${paramIndex} offset $${paramIndex + 1}`,
+        [...params, limit, offset],
+      )
+      return send(200, { data: out.rows, total: count ? Number(count.rows[0].total) : out.rows.length })
     }
 
     if (method === 'GET' && path === '/safe/balance') {
@@ -3196,23 +3560,37 @@ Deno.serve(async (req) => {
     }
 
     if (method === 'POST' && path === '/safe/initial') {
-      await requireAuth(req)
+      const auth = await requireAuth(req) as Record<string, unknown>
       const body = await parseJson(req) as Record<string, unknown>
+      const creator = String(auth.email || 'admin')
       await query(
         `insert into safe_transactions (type, amount, reference_type, reference_id, notes, created_at, created_by)
-         values ('initial',$1,null,null,$2,now(),null)`,
-        [Number(body.amount ?? 0), body.notes ?? null],
+         values ('initial',$1,null,null,$2,now(),$3)`,
+        [Number(body.amount ?? 0), body.notes ?? null, creator],
       )
       return send(204, {})
     }
 
     if (method === 'POST' && path === '/safe/adjustment') {
-      await requireAuth(req)
+      const auth = await requireAuth(req) as Record<string, unknown>
       const body = await parseJson(req) as Record<string, unknown>
+      const creator = String(auth.email || 'admin')
       await query(
         `insert into safe_transactions (type, amount, reference_type, reference_id, notes, created_at, created_by)
-         values ($1,$2,null,null,$3,now(),null)`,
-        [body.type ?? 'adjustment_in', Number(body.amount ?? 0), body.notes ?? null],
+         values ($1,$2,null,null,$3,now(),$4)`,
+        [body.type ?? 'adjustment_in', Number(body.amount ?? 0), body.notes ?? null, creator],
+      )
+      return send(204, {})
+    }
+
+    if (method === 'POST' && path === '/safe/expense') {
+      const auth = await requireAuth(req) as Record<string, unknown>
+      const body = await parseJson(req) as Record<string, unknown>
+      const creator = String(auth.email || 'admin')
+      await query(
+        `insert into safe_transactions (type, amount, reference_type, reference_id, notes, created_at, created_by)
+         values ('expense',$1,null,null,$2,now(),$3)`,
+        [Number(body.amount ?? 0), body.notes ?? null, creator],
       )
       return send(204, {})
     }
@@ -3603,8 +3981,10 @@ Deno.serve(async (req) => {
       if (!cycle) return send(404, { message: 'الدورة غير موجودة' })
       const data = await buildAccountStatement({
         barnId: Number(cycle.barn_id),
-        from: cycle.started_at ? toYmd(String(cycle.started_at)) : undefined,
-        to: cycle.ended_at ? toYmd(String(cycle.ended_at)) : undefined,
+        cycleId,
+        carryIn: Number(cycle.carry_in),
+        returnFrom: cycle.started_at ? toYmd(String(cycle.started_at)) : undefined,
+        returnTo: cycle.ended_at ? toYmd(String(cycle.ended_at)) : undefined,
       })
       return send(200, { ...data, cycle })
     }
@@ -3630,6 +4010,8 @@ Deno.serve(async (req) => {
         'inventory_transfer_items',
         'client_billing_cycles',
         'barn_billing_cycles',
+        'barn_debt_reallocations',
+        'barn_debt_reallocation_lines',
         'invoices',
         'invoice_items',
         'payments',
@@ -3653,6 +4035,56 @@ Deno.serve(async (req) => {
         data[table] = res.rows
       }
       return send(200, data)
+    }
+
+    if (method === 'GET' && path === '/notifications/alerts') {
+      await requireAuth(req)
+      const expiring = await query(
+        `SELECT pb.*, p.name AS product_name 
+         FROM product_batches pb
+         JOIN products p ON p.id = pb.product_id
+         WHERE pb.expiry_date <= CURRENT_DATE + INTERVAL '30 days'
+           AND pb.expiry_date >= CURRENT_DATE
+           AND (pb.quantity > 0 OR pb.kg_remaining > 0)
+         ORDER BY pb.expiry_date ASC LIMIT 5`
+      )
+      
+      const lowStock = await query(
+        `SELECT p.id, p.name, COALESCE(SUM(pb.quantity), 0) AS total_qty, COALESCE(SUM(pb.kg_remaining), 0) AS total_kg, p.unit_type
+         FROM products p
+         LEFT JOIN product_batches pb ON pb.product_id = p.id
+         GROUP BY p.id, p.name, p.unit_type
+         HAVING (p.unit_type = 'bulk' AND COALESCE(SUM(pb.kg_remaining), 0) <= 50)
+             OR (COALESCE(p.unit_type, 'piece') != 'bulk' AND COALESCE(SUM(pb.quantity), 0) <= 5)
+         ORDER BY p.name ASC LIMIT 5`
+      )
+      
+      const balanceExpr = `(
+        coalesce(c.initial_debt,0) +
+        coalesce((select sum(initial_debt) from barns where client_id = c.id), 0) +
+        coalesce((
+          select sum(i.total_amount)
+          from invoices i
+          where i.client_id = c.id and coalesce(i.invoice_lifecycle,'active') != 'cancelled'
+        ),0) -
+        coalesce((
+          select sum(case when coalesce(p.payment_method,'') in ('deferred','آجل','credit') then 0 else p.amount end)
+          from payments p
+          where p.client_id = c.id
+        ),0)
+      )`
+      const overlimit = await query(
+        `SELECT c.id, c.name, ${balanceExpr} as balance, c.credit_limit
+         FROM clients c
+         WHERE c.credit_limit > 0 AND ${balanceExpr} > c.credit_limit
+         ORDER BY (${balanceExpr} - c.credit_limit) DESC LIMIT 5`
+      )
+      
+      return send(200, {
+        expiring: expiring.rows,
+        lowStock: lowStock.rows,
+        overlimit: overlimit.rows,
+      })
     }
 
     if (method === 'GET' && path === '/settings') {
@@ -3821,9 +4253,16 @@ Deno.serve(async (req) => {
     }
 
     if (method === 'POST' && path === '/invoices') {
-      await requireAuth(req)
-      const body = await parseJson(req)
+      const auth = await requireAuth(req) as Record<string, unknown>
+      const body = await parseJson(req) as Record<string, unknown>
+      body.created_by = String(auth.email || 'admin')
       const result = await transaction(async (q) => {
+        if (body.barn_id) {
+          const barn = await q('select archived_at from barns where id = $1 for no key update', [body.barn_id])
+          if (barn.rows[0]?.archived_at) {
+            throw Object.assign(new Error('العنبر مؤرشف. اختر عنبراً نشطاً.'), { status: 409 })
+          }
+        }
         return await createInvoiceInternal(q, body)
       })
       return send(200, result)
@@ -3942,7 +4381,7 @@ Deno.serve(async (req) => {
     }
 
     if (method === 'POST' && path === '/payments') {
-      await requireAuth(req)
+      const auth = await requireAuth(req) as Record<string, unknown>
       const body = await parseJson(req) as Record<string, unknown>
       const pm = normalizeRegisterPaymentMethod(body.payment_method)
       if (!pm.ok) return send(400, { message: pm.message })
@@ -3957,6 +4396,7 @@ Deno.serve(async (req) => {
           payment_date: body.payment_date ?? new Date().toISOString().slice(0, 10),
           invoice_id: body.invoice_id ?? null,
           wallet_id: body.wallet_id ?? null,
+          created_by: String(auth.email || 'admin'),
         })
 
         if (pm.value === 'discount') {

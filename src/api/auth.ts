@@ -13,9 +13,7 @@ export interface LoginResponse {
 }
 
 export async function getAuthStatus(): Promise<{ needsBootstrap: boolean; hasUsers: boolean }> {
-  const res = await fetch(`${getApiBase()}/auth/status`)
-  if (!res.ok) throw new Error('تعذر التحقق من حالة النظام')
-  return res.json()
+  return api.get<{ needsBootstrap: boolean; hasUsers: boolean }>('/auth/status')
 }
 
 export async function bootstrapAdmin(body: {
@@ -23,14 +21,7 @@ export async function bootstrapAdmin(body: {
   password: string
   display_name?: string
 }): Promise<LoginResponse> {
-  const res = await fetch(`${getApiBase()}/auth/bootstrap`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  })
-  const data = (await res.json().catch(() => ({}))) as { message?: string }
-  if (!res.ok) throw new Error(data.message || 'فشل إنشاء الحساب')
-  return data as LoginResponse
+  return api.post<LoginResponse>('/auth/bootstrap', body)
 }
 
 export async function login(body: LoginBody): Promise<LoginResponse> {

@@ -291,35 +291,37 @@ export default function ProductDetail() {
             </div>
           )}
         </div>
-        <div className="min-w-0 flex-1 space-y-1 text-center sm:text-start">
-          <h1 className="text-xl sm:text-2xl font-bold">
-            {product.name}{' '}
-            <span className="text-gray-400 dark:text-gray-500 font-normal">
-              #{product.id}
-            </span>
-          </h1>
-          {!product.image_url && (
-            <p className="text-sm text-gray-500 dark:text-gray-400">
-              لا توجد صورة — أضفها من «تعديل»
-            </p>
-          )}
-        </div>
-      </div>
-
-      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {showFinancials && (
-          <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-            <p className="text-sm text-gray-500 dark:text-gray-400">سعر الشراء</p>
-            <p className="text-xl font-bold mt-1">{formatCurrency(product.purchase_price)}</p>
+        <div className="min-w-0 flex-1 space-y-4 text-center sm:text-start">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-bold">
+              {product.name}{' '}
+              <span className="text-gray-400 dark:text-gray-500 font-normal">
+                #{product.id}
+              </span>
+            </h1>
+            {!product.image_url && (
+              <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
+                لا توجد صورة — أضفها من «تعديل»
+              </p>
+            )}
           </div>
-        )}
-        <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-          <p className="text-sm text-gray-500 dark:text-gray-400">سعر البيع</p>
-          <p className="text-xl font-bold mt-1">{formatCurrency(product.selling_price)}</p>
-        </div>
-        <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-          <p className="text-sm text-gray-500 dark:text-gray-400">الفئة</p>
-          <p className="text-xl font-bold mt-1">{product.category ?? '—'}</p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {showFinancials && (
+              <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
+                <p className="text-sm text-gray-500 dark:text-gray-400">سعر الشراء</p>
+                <p className="text-xl font-bold mt-1">{formatCurrency(product.purchase_price)}</p>
+              </div>
+            )}
+            <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
+              <p className="text-sm text-gray-500 dark:text-gray-400">سعر البيع</p>
+              <p className="text-xl font-bold mt-1">{formatCurrency(product.selling_price)}</p>
+            </div>
+            <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
+              <p className="text-sm text-gray-500 dark:text-gray-400">الفئة</p>
+              <p className="text-xl font-bold mt-1">{product.category ?? 'غير محدد'}</p>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -377,21 +379,6 @@ export default function ProductDetail() {
         </div>
       )}
 
-      <div>
-        <h2 className="text-lg font-semibold mb-3">ملصقات الباركود الداخلية</h2>
-        <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 text-sm text-gray-600 dark:text-gray-400 space-y-2">
-          <p>
-            ملصقات الطابعة الحرارية (58مم) تحمل فقط رمز النظام: <strong className="text-gray-900 dark:text-gray-100">B</strong> لدفعة
-            القطعة أو <strong className="text-gray-900 dark:text-gray-100">G</strong> لشكارة البيع بالكيلو — للمسح عند إصدار الفاتورة.
-          </p>
-          <p>
-            باركود المورد/العلبة مسجّل في بطاقة المنتج أدناه ويُستخدم عند الاستلام من المورد، ولا يُطبع على هذه الملصقات.
-          </p>
-          <p className="text-xs text-gray-500 dark:text-gray-500">
-            لطباعة ملصق: افتح «طباعة ملصق» من صف الدفعة (منتج بالقطعة) أو «طباعة ملصق شكارة» من بطاقة الشكارة (بالكيلو).
-          </p>
-        </div>
-      </div>
 
       <div>
         <h2 className="text-lg font-semibold mb-3">المخزون حسب المخزن</h2>

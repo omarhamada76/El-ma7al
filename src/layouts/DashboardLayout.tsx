@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect } from 'react'
 import { cn } from '@/lib/utils'
 import { Outlet, useNavigate, useLocation } from 'react-router-dom'
 import Sidebar from '@/components/Sidebar'
@@ -11,6 +11,8 @@ import {
   normalizeInvoiceScanToken,
   setInvoiceNewPendingBarcode,
 } from '@/lib/barcodeLookup'
+import { useAuthStore } from '@/stores/auth'
+import { getMe } from '@/api/auth'
 
 export default function DashboardLayout() {
   const navigate = useNavigate()
@@ -18,6 +20,26 @@ export default function DashboardLayout() {
   const addProductByBarcode = useInvoiceStore((s) => s.addProductByBarcode)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [toast, setToast] = useState<{ message: string; tone: 'error' | 'info' } | null>(null)
+
+  const token = useAuthStore((s) => s.token)
+  const setUser = useAuthStore((s) => s.setUser)
+
+  useEffect(() => {
+    if (!token) return
+    let active = true
+    getMe()
+      .then((u) => {
+        if (active && u) {
+          setUser(u)
+        }
+      })
+      .catch((err) => {
+        console.error('Failed to sync user profile:', err)
+      })
+    return () => {
+      active = false
+    }
+  }, [token, setUser])
 
   const showToast = useCallback((message: string, tone: 'error' | 'info' = 'error', durationMs = 2500) => {
     setToast({ message, tone })

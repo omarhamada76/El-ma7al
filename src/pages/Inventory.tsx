@@ -1,15 +1,16 @@
 import { useState, useEffect, useCallback, useMemo, useRef, useLayoutEffect } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
-import { Plus, Package, Search, ArrowLeft, Pencil, Trash2, ChevronRight, ChevronLeft, FileText, X } from 'lucide-react'
-import { getProducts, createProduct, updateProduct, deleteProduct, getWarehouseStockMap } from '@/api/products'
+import { Plus, Package, Search, ArrowLeft, Pencil, Trash2, ChevronDown, ChevronRight, ChevronLeft, FileText, X } from 'lucide-react'
+import { getProducts, createProduct, updateProduct, deleteProduct, getProductBatches } from '@/api/products'
 import { ApiError } from '@/api/client'
-import type { Product, ProductBatch, BagInstance } from '@/types/api'
+import type { Product } from '@/types/api'
 import { getWarehouses } from '@/api/warehouses'
 import { getCategoryOptions, createCategory } from '@/api/categories'
 import { cn, formatCurrency, formatNumber, normalizeSearchText, formatExpiryMonth } from '@/lib/utils'
 import AddProductModal from '@/components/AddProductModal'
 import AddCategoryModal from '@/components/AddCategoryModal'
+import Modal from '@/components/Modal'
 import ContextMenu from '@/components/ContextMenu'
 import SetProductStockModal from '@/components/SetProductStockModal'
 import EditProductModal from '@/components/EditProductModal'
@@ -18,22 +19,11 @@ import SuccessOverlay from '@/components/SuccessOverlay'
 import { useAuthStore } from '@/stores/auth'
 import { canManageProductBatches, canViewFinancials } from '@/lib/roles'
 
-const LAST_WAREHOUSE_KEY = 'vet-pharmacy-inventory-warehouse'
-
 /** Exactly one list filter at a time; `low_stock` may come from `?lowStock=1`. */
 type InventoryListFilter = 'all' | 'low_stock' | 'unpriced' | 'expiring' | 'expired' | 'out_of_stock'
 
-function getLastWarehouseId(): string {
-  if (typeof window === 'undefined') return ''
-  try {
-    const saved = localStorage.getItem(LAST_WAREHOUSE_KEY)
-    return saved ?? ''
-  } catch {
-    return ''
-  }
-}
-
 export default function Inventory() {
+  const navigate = useNavigate()
   const role = useAuthStore((s) => s.user?.role)
   const showFinancials = canViewFinancials(role)
   const canEditBatches = canManageProductBatches(role)
@@ -44,15 +34,7 @@ export default function Inventory() {
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; product: any } | null>(null)
   const [archiveConfirmProduct, setArchiveConfirmProduct] = useState<Product | null>(null)
   const [editProduct, setEditProduct] = useState<Product | null>(null)
-  const [warehouseId, setWarehouseId] = useState<number | undefined>(() => {
-    const saved = getLastWarehouseId()
-    if (saved) {
-      const n = Number(saved)
-      if (Number.isInteger(n)) return n
-    }
-    return 1
-  })
-
+  const [warehouseId, setWarehouseId] = useState<number>()
 
   const [category, setCategory] = useState('')
   const [page, setPage] = useState(1)
@@ -150,6 +132,8 @@ export default function Inventory() {
   }, [searchParams])
   const [addOpen, setAddOpen] = useState(false)
   const [addCategoryOpen, setAddCategoryOpen] = useState(false)
+  const [categoryProduct, setCategoryProduct] = useState<Product | null>(null)
+  const [selectedCategory, setSelectedCategory] = useState('')
   const [stockEdit, setStockEdit] = useState<{
     product: Product
     warehouseId: number
@@ -214,10 +198,10 @@ export default function Inventory() {
   const createCategoryMutation = useMutation({
     mutationFn: createCategory,
     onSuccess: (data) => {
+      queryClient.setQueryData<string[]>(['categories'], (options = []) =>
+        [...new Set([...options, data.name_ar])].sort((a, b) => a.localeCompare(b))
+      )
       queryClient.invalidateQueries({ queryKey: ['categories'] })
-      setCategory(data.name_ar)
-      setAddCategoryOpen(false)
-      setInventoryCelebrate({ title: 'تم إضافة التصنيف بنجاح' })
     },
   })
   const { data: warehouses = [] } = useQuery({
@@ -231,8 +215,9 @@ export default function Inventory() {
 
 
   const limit = 50
+  const productsKey = ['products', page, search, category, warehouseId, listFilter, productIdsParam] as const
   const { data, isLoading, isFetching } = useQuery({
-    queryKey: ['products', page, search, category, warehouseId, listFilter, productIdsParam],
+    queryKey: productsKey,
     queryFn: () =>
       getProducts({
         page,
@@ -249,6 +234,44 @@ export default function Inventory() {
       }),
     placeholderData: keepPreviousData,
   })
+  const saveCategoryMutation = useMutation({
+    mutationFn: ({ id, name }: { id: number; name: string }) =>
+      updateProduct(String(id), { category: name || null }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData<Awaited<ReturnType<typeof getProducts>>>(productsKey, (current) =>
+        current && {
+          ...current,
+          data: current.data.map((product) =>
+            product.id === updated.id ? { ...product, category: updated.category } : product
+          ),
+        }
+      )
+      queryClient.invalidateQueries({ queryKey: ['products'] })
+      queryClient.invalidateQueries({ queryKey: ['product', String(updated.id)] })
+      setCategoryProduct(null)
+    },
+  })
+
+  const renderCategoryButton = (product: Product) => (
+    <button
+      type="button"
+      aria-label={`${product.category ? `تغيير الفئة (${product.category})` : 'تحديد الفئة'} — ${product.name}`}
+      onClick={() => {
+        saveCategoryMutation.reset()
+        setSelectedCategory(product.category || '')
+        setCategoryProduct(product)
+      }}
+      className={cn(
+        'inline-flex w-fit items-center gap-1 rounded-md px-2 py-1 text-start focus-visible:outline focus-visible:outline-2',
+        product.category
+          ? 'text-gray-500 hover:bg-gray-100 focus-visible:outline-gray-500 dark:text-gray-400 dark:hover:bg-gray-700/50'
+          : 'text-amber-600 hover:bg-amber-50 focus-visible:outline-amber-500 dark:text-amber-400 dark:hover:bg-amber-900/30'
+      )}
+    >
+      {product.category || 'تحديد الفئة'}
+      <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+    </button>
+  )
   const total = data?.total ?? 0
   const totalPages = Math.max(1, Math.ceil(total / limit))
   useEffect(() => {
@@ -374,10 +397,31 @@ export default function Inventory() {
                     day: 'numeric',
                   })
 
-                  const blob = await createInventoryPdfBlob(products, title, {
+                  // Fetch all matching products across all pages (up to 5000 items)
+                  const allMatchedProductsRes = await getProducts({
+                    limit: 5000,
+                    search: normalizeSearchText(search) || undefined,
+                    category: productIdsParam ? undefined : (category === '' ? undefined : category),
+                    warehouse_id: productIdsParam ? undefined : warehouseId,
+                    low_stock: productIdsParam ? false : listFilter === 'low_stock',
+                    unpriced: productIdsParam ? false : listFilter === 'unpriced',
+                    expiring: productIdsParam ? false : listFilter === 'expiring',
+                    expired: productIdsParam ? false : listFilter === 'expired',
+                    out_of_stock: productIdsParam ? false : listFilter === 'out_of_stock',
+                    ids: productIdsParam || undefined,
+                  })
+                  const exportProducts = allMatchedProductsRes?.data ?? []
+                  const expiryFilter = !productIdsParam && (listFilter === 'expiring' || listFilter === 'expired')
+                    ? listFilter
+                    : undefined
+
+                  const blob = await createInventoryPdfBlob(exportProducts, title, {
+                    expiryFilter,
+                    warehouseId,
+                    fetchBatches: getProductBatches,
                     warehouseName: warehouses.find((w) => w.id === warehouseId)?.name_ar,
                     warehouseStockMap: Object.fromEntries(
-                      products.map((p) => [p.id, p.batch_total_quantity ?? p.warehouse_stock ?? 0])
+                      exportProducts.map((p) => [p.id, p.batch_total_quantity ?? p.warehouse_stock ?? 0])
                     ),
                   })
 
@@ -454,7 +498,7 @@ export default function Inventory() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="بحث بالاسم، الفئة أو رقم المنتج..."
-            className="w-full py-2 ps-12 pe-4 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800"
+            className="w-full py-2 ps-12 pe-4 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent dark:focus:ring-primary-400 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 transition-all"
           />
         </div>
         {productIdsParam && (
@@ -472,15 +516,10 @@ export default function Inventory() {
         <select
           value={warehouseId ?? ''}
           onChange={(e) => {
-            const val = e.target.value
-            const id = val ? Number(val) : undefined
-            setWarehouseId(id)
-            try {
-              if (val) localStorage.setItem(LAST_WAREHOUSE_KEY, val)
-              else localStorage.removeItem(LAST_WAREHOUSE_KEY)
-            } catch { /* ignore */ }
+            const value = e.target.value
+            setWarehouseId(value ? Number(value) : undefined)
           }}
-          className="px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800"
+          className="px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent dark:focus:ring-primary-400 text-gray-900 dark:text-gray-100 transition-all"
         >
           <option value="">جميع المخازن</option>
           {warehouses.map((w) => (
@@ -493,7 +532,7 @@ export default function Inventory() {
           <select
             value={category}
             onChange={(e) => setCategory(e.target.value)}
-            className="px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800"
+            className="px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent dark:focus:ring-primary-400 text-gray-900 dark:text-gray-100 transition-all"
           >
             <option value="">جميع الفئات</option>
             {categoryOptions.map((c) => (
@@ -510,73 +549,180 @@ export default function Inventory() {
             + إضافة فئة
           </button>
         </div>
-        <AddCategoryModal
-          open={addCategoryOpen}
-          onClose={() => setAddCategoryOpen(false)}
-          onSubmit={async (name_ar) => {
-            await createCategoryMutation.mutateAsync(name_ar)
+        {addCategoryOpen && <AddCategoryModal
+          open
+          onClose={() => {
+            if (!createCategoryMutation.isPending) setAddCategoryOpen(false)
           }}
-        />
-        <label className="flex items-center gap-2 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={listFilter === 'low_stock'}
-            onChange={(e) => applyListFilter(e.target.checked ? 'low_stock' : 'all')}
-            className="rounded border-gray-300 text-primary-600"
-          />
-          <span className="text-sm">منخفض المخزون</span>
-        </label>
-        <label className="flex items-center gap-2 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={listFilter === 'unpriced'}
-            onChange={(e) => applyListFilter(e.target.checked ? 'unpriced' : 'all')}
-            className="rounded border-gray-300 text-amber-600"
-          />
-          <span className="text-sm">بدون سعر بيع</span>
-        </label>
-        <label className="flex items-center gap-2 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={listFilter === 'expiring'}
-            onChange={(e) => applyListFilter(e.target.checked ? 'expiring' : 'all')}
-            className="rounded border-gray-300 text-rose-600"
-          />
-          <span className="text-sm">قاربت على الانتهاء</span>
-        </label>
-        <label className="flex items-center gap-2 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={listFilter === 'expired'}
-            onChange={(e) => applyListFilter(e.target.checked ? 'expired' : 'all')}
-            className="rounded border-gray-300 text-rose-800"
-          />
-          <span className="text-sm">منتهي</span>
-        </label>
-        <label className="flex items-center gap-2 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={listFilter === 'out_of_stock'}
-            onChange={(e) => applyListFilter(e.target.checked ? 'out_of_stock' : 'all')}
-            className="rounded border-gray-300 text-gray-600"
-          />
-          <span className="text-sm">نفذت</span>
-        </label>
+          onSubmit={async (name_ar) => {
+            const created = await createCategoryMutation.mutateAsync(name_ar)
+            if (categoryProduct) {
+              setSelectedCategory(created.name_ar)
+            } else {
+              setCategory(created.name_ar)
+              setInventoryCelebrate({ title: 'تم إضافة التصنيف بنجاح' })
+            }
+            setAddCategoryOpen(false)
+          }}
+        />}
+        {categoryProduct && !addCategoryOpen && (
+          <Modal
+            open
+            title="تحديد الفئة"
+            onClose={() => {
+              if (!saveCategoryMutation.isPending) setCategoryProduct(null)
+            }}
+          >
+            <form
+              className="space-y-4"
+              onSubmit={(event) => {
+                event.preventDefault()
+                if (saveCategoryMutation.isPending || selectedCategory === (categoryProduct.category || '')) return
+                saveCategoryMutation.mutate({ id: categoryProduct.id, name: selectedCategory })
+              }}
+            >
+              <label className="block space-y-2 text-sm font-medium">
+                <span>{categoryProduct.name}</span>
+                <select
+                  autoFocus
+                  aria-label="فئة المنتج"
+                  value={selectedCategory}
+                  disabled={saveCategoryMutation.isPending}
+                  onChange={(event) => setSelectedCategory(event.target.value)}
+                  className="block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 dark:border-gray-600 dark:bg-gray-800"
+                >
+                  <option value="">غير محدد</option>
+                  {[...new Set([...categoryOptions, categoryProduct.category, selectedCategory])].filter(Boolean).map((name) => (
+                    <option key={name} value={name ?? ''}>{name}</option>
+                  ))}
+                </select>
+              </label>
+              {saveCategoryMutation.isError && (
+                <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+                  {saveCategoryMutation.error.message || 'تعذر حفظ فئة المنتج'}
+                </p>
+              )}
+              <div className="flex flex-wrap justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={saveCategoryMutation.isPending}
+                  onClick={() => setAddCategoryOpen(true)}
+                  className="rounded-lg border border-primary-500 px-3 py-2 text-sm font-medium text-primary-700 disabled:opacity-50 dark:text-primary-300"
+                >
+                  + إضافة فئة جديدة
+                </button>
+                <button
+                  type="submit"
+                  disabled={saveCategoryMutation.isPending || selectedCategory === (categoryProduct.category || '')}
+                  className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+                >
+                  {saveCategoryMutation.isPending ? 'جاري الحفظ...' : 'حفظ الفئة'}
+                </button>
+              </div>
+            </form>
+          </Modal>
+        )}
       </div>
 
-      <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden">
+      <div className="flex flex-wrap items-center gap-1.5 bg-gray-50/50 dark:bg-gray-800/10 p-1 rounded-xl border border-gray-200/60 dark:border-gray-800/80 w-max max-w-full shadow-sm backdrop-blur-sm">
+        <button
+          type="button"
+          onClick={() => applyListFilter('all')}
+          className={cn(
+            "px-3 py-1.5 rounded-lg text-xs font-bold transition-all duration-250 border border-transparent",
+            listFilter === 'all'
+              ? "bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-sm border-gray-200/50 dark:border-gray-700"
+              : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
+          )}
+        >
+          الكل
+        </button>
+
+        <button
+          type="button"
+          onClick={() => applyListFilter(listFilter === 'low_stock' ? 'all' : 'low_stock')}
+          className={cn(
+            "px-3 py-1.5 rounded-lg text-xs font-bold transition-all duration-250 flex items-center gap-1.5 border border-transparent",
+            listFilter === 'low_stock'
+              ? "bg-primary-50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300 border-primary-200/40 dark:border-primary-800/50 shadow-sm"
+              : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
+          )}
+        >
+          <span className={cn("w-1.5 h-1.5 rounded-full", listFilter === 'low_stock' ? "bg-primary-500" : "bg-gray-400")} />
+          منخفض المخزون
+        </button>
+
+        <button
+          type="button"
+          onClick={() => applyListFilter(listFilter === 'unpriced' ? 'all' : 'unpriced')}
+          className={cn(
+            "px-3 py-1.5 rounded-lg text-xs font-bold transition-all duration-250 flex items-center gap-1.5 border border-transparent",
+            listFilter === 'unpriced'
+              ? "bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 border-amber-200/40 dark:border-amber-800/50 shadow-sm"
+              : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
+          )}
+        >
+          <span className={cn("w-1.5 h-1.5 rounded-full", listFilter === 'unpriced' ? "bg-amber-500" : "bg-gray-400")} />
+          بدون سعر بيع
+        </button>
+
+        <button
+          type="button"
+          onClick={() => applyListFilter(listFilter === 'expiring' ? 'all' : 'expiring')}
+          className={cn(
+            "px-3 py-1.5 rounded-lg text-xs font-bold transition-all duration-250 flex items-center gap-1.5 border border-transparent",
+            listFilter === 'expiring'
+              ? "bg-rose-50 dark:bg-rose-900/30 text-rose-700 dark:text-rose-300 border-rose-200/40 dark:border-rose-800/50 shadow-sm"
+              : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
+          )}
+        >
+          <span className={cn("w-1.5 h-1.5 rounded-full", listFilter === 'expiring' ? "bg-rose-500" : "bg-gray-400")} />
+          قاربت على الانتهاء
+        </button>
+
+        <button
+          type="button"
+          onClick={() => applyListFilter(listFilter === 'expired' ? 'all' : 'expired')}
+          className={cn(
+            "px-3 py-1.5 rounded-lg text-xs font-bold transition-all duration-250 flex items-center gap-1.5 border border-transparent",
+            listFilter === 'expired'
+              ? "bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300 border-red-200/40 dark:border-red-900/50 shadow-sm"
+              : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
+          )}
+        >
+          <span className={cn("w-1.5 h-1.5 rounded-full", listFilter === 'expired' ? "bg-red-500" : "bg-gray-400")} />
+          منتهي
+        </button>
+
+        <button
+          type="button"
+          onClick={() => applyListFilter(listFilter === 'out_of_stock' ? 'all' : 'out_of_stock')}
+          className={cn(
+            "px-3 py-1.5 rounded-lg text-xs font-bold transition-all duration-250 flex items-center gap-1.5 border border-transparent",
+            listFilter === 'out_of_stock'
+              ? "bg-gray-100 dark:bg-gray-800/60 text-gray-800 dark:text-gray-200 border-gray-200 dark:border-gray-700 shadow-sm"
+              : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
+          )}
+        >
+          <span className={cn("w-1.5 h-1.5 rounded-full", listFilter === 'out_of_stock' ? "bg-gray-600 dark:bg-gray-400" : "bg-gray-400")} />
+          نفذت
+        </button>
+      </div>
+
+
+      <div className="space-y-6">
         {isLoading ? (
-          <div className="p-8 space-y-3">
+          <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-8 space-y-3">
             {[1, 2, 3, 4, 5].map((i) => (
               <div
                 key={i}
-                className="h-14 bg-gray-200 dark:bg-gray-700 rounded animate-pulse"
+                className="h-14 bg-gray-200 dark:bg-gray-700/50 rounded animate-pulse"
               />
             ))}
           </div>
         ) : products.length === 0 ? (
-          <div className="p-12 text-center">
-            <div className="mx-auto w-16 h-16 bg-gray-100 dark:bg-gray-800 rounded-full flex items-center justify-center mb-4">
+          <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-12 text-center">
+            <div className="mx-auto w-16 h-16 bg-gray-100 dark:bg-gray-900/50 rounded-full flex items-center justify-center mb-4">
               <Package className="w-8 h-8 text-gray-400" />
             </div>
             <h3 className="text-lg font-medium text-gray-900 dark:text-white mb-1">لا توجد منتجات</h3>
@@ -592,7 +738,7 @@ export default function Inventory() {
                   setCategory('')
                   applyListFilter('all')
                 }}
-                className="mt-4 text-primary-600 hover:text-primary-700 font-medium text-sm"
+                className="mt-4 text-primary-600 dark:text-primary-400 hover:text-primary-700 dark:hover:text-primary-300 font-medium text-sm"
               >
                 عرض جميع المخازن والأصناف
               </button>
@@ -603,7 +749,7 @@ export default function Inventory() {
             <div className="responsive-table-container">
             <table className="responsive-table">
               <thead>
-                <tr className="border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-700/50">
+                <tr className="border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-700/50 text-gray-700 dark:text-gray-200 font-semibold">
                   <th className="text-right py-3 px-4">المنتج</th>
                   <th className="text-right py-3 px-4 hidden sm:table-cell">الفئة</th>
                   {showFinancials && (
@@ -655,13 +801,18 @@ export default function Inventory() {
                     <tr
                       key={p.id}
                       className={cn(
-                        'border-b border-gray-100 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700/30',
+                        'border-b border-gray-100 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700/30 cursor-pointer',
                         /* Top-align row while editing so price cells line up (align-middle vs uneven cell heights skews inputs) */
                         editPriceId === p.id && '[&>td]:!align-top'
                       )}
                       onContextMenu={(e) => {
                         e.preventDefault()
                         setContextMenu({ x: e.clientX, y: e.clientY, product: p })
+                      }}
+                      onClick={(e) => {
+                        const target = e.target as HTMLElement
+                        if (target.closest('button, input, a, form')) return
+                        navigate(`/inventory/products/${p.id}`)
                       }}
                     >
                       <td className="py-2 px-4">
@@ -689,7 +840,7 @@ export default function Inventory() {
                               to={`/inventory/products/${p.id}`}
                               className="font-bold text-gray-900 dark:text-gray-100 hover:text-primary-600 dark:hover:text-primary-400 transition-colors truncate"
                             >
-                              <div className="font-medium text-gray-900 dark:text-white line-clamp-1">
+                              <div className="text-[15px] sm:text-base font-bold text-gray-900 dark:text-white line-clamp-1">
                                 {p.name}{' '}
                                 <span className="text-gray-400 dark:text-gray-500 font-normal text-xs">
                                   #{p.id}
@@ -710,14 +861,12 @@ export default function Inventory() {
                                 {p.barcode}
                               </span>
                             )}
-                            <span className="text-xs text-gray-500 dark:text-gray-400 sm:hidden">
-                              {p.category ?? '—'}
-                            </span>
+                            <div className="text-xs sm:hidden">{renderCategoryButton(p)}</div>
                           </div>
                         </div>
                       </td>
-                      <td className="py-2 px-4 text-gray-500 dark:text-gray-400 hidden sm:table-cell">
-                        {p.category ?? '—'}
+                      <td className="py-2 px-4 text-gray-500 dark:text-gray-300 hidden sm:table-cell">
+                        {renderCategoryButton(p)}
                       </td>
                       {showFinancials && (
                         <td
@@ -736,16 +885,16 @@ export default function Inventory() {
                               autoFocus
                               placeholder="شراء"
                               inputMode="decimal"
-                              className="h-9 w-full min-w-[4.5rem] max-w-[6.5rem] rounded-md border border-gray-300 bg-white px-2 text-sm box-border dark:border-gray-600 dark:bg-gray-800"
+                              className="h-9 w-full min-w-[4.5rem] max-w-[6.5rem] rounded-md border border-gray-300 bg-white px-2 text-sm box-border dark:border-gray-600 dark:bg-gray-800 focus:ring-2 focus:ring-primary-500"
                             />
                           ) : (hasBatchPP && (ppMin! > 0 || ppMax! > 0)) ? (
                             ppIsSingle
-                              ? formatCurrency(ppMin!)
-                              : <span>{formatCurrency(ppMin!)} — {formatCurrency(ppMax!)}</span>
+                              ? <span className="text-gray-900 dark:text-gray-100">{formatCurrency(ppMin!)}</span>
+                              : <span className="text-gray-900 dark:text-gray-100">{formatCurrency(ppMin!)} — {formatCurrency(ppMax!)}</span>
                           ) : p.purchase_price > 0 ? (
-                            formatCurrency(p.purchase_price)
+                            <span className="text-gray-900 dark:text-gray-100">{formatCurrency(p.purchase_price)}</span>
                           ) : (
-                            <span className="text-gray-400">---</span>
+                            <span className="text-gray-400 dark:text-gray-500">---</span>
                           )}
                         </td>
                       )}
@@ -778,7 +927,7 @@ export default function Inventory() {
                               onChange={(e) => setEditSellingPriceVal(e.target.value)}
                               placeholder="بيع"
                               inputMode="decimal"
-                              className="h-9 min-w-[4.5rem] max-w-[6.5rem] flex-1 rounded-md border border-gray-300 bg-white px-2 text-sm box-border dark:border-gray-600 dark:bg-gray-800 sm:w-20 sm:flex-none sm:max-w-none"
+                              className="h-9 min-w-[4.5rem] max-w-[6.5rem] flex-1 rounded-md border border-gray-300 bg-white px-2 text-sm box-border dark:border-gray-600 dark:bg-gray-800 focus:ring-2 focus:ring-primary-500 sm:w-20 sm:flex-none sm:max-w-none"
                             />
                             <button
                               type="submit"
@@ -797,9 +946,9 @@ export default function Inventory() {
                             </button>
                           </form>
                         ) : !showFinancials ? (
-                          <span className="text-gray-800 dark:text-gray-200">{sellingPriceCellContent}</span>
+                          <span className="text-gray-900 dark:text-gray-100">{sellingPriceCellContent}</span>
                         ) : batchRangePreventsInline ? (
-                          <span className="text-gray-800 dark:text-gray-200">{sellingPriceCellContent}</span>
+                          <span className="text-gray-900 dark:text-gray-100">{sellingPriceCellContent}</span>
                         ) : (
                           <button
                             type="button"
@@ -813,7 +962,7 @@ export default function Inventory() {
                               setEditPurchasePriceVal(String(p.purchase_price ?? ''))
                               setEditSellingPriceVal(String(p.selling_price ?? ''))
                             }}
-                            className="hover:underline"
+                            className="hover:underline text-gray-900 dark:text-gray-100"
                           >
                             {sellingPriceCellContent}
                           </button>
@@ -822,7 +971,7 @@ export default function Inventory() {
                       <td className="py-2 px-4">
                         {warehouseId != null ? (
                           <div className="flex flex-col items-end gap-0.5">
-                            <span className="inline-flex items-center gap-1 flex-wrap justify-end">
+                            <span className="inline-flex items-center gap-1 flex-wrap justify-end font-semibold text-gray-900 dark:text-gray-100">
                               {p.unit_type === 'bulk' ? (
                                 <>
                                   {formatNumber(displayQty, 2)} كيلو
@@ -858,7 +1007,7 @@ export default function Inventory() {
                             </button>
                           </div>
                         ) : (
-                          <span>
+                          <span className="font-semibold text-gray-900 dark:text-gray-100">
                             {p.unit_type === 'bulk'
                               ? `${formatNumber(displayQty, 2)} كجم`
                               : formatNumber(displayQty, 0)}

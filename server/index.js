@@ -151,6 +151,16 @@ function requireManageUsers(req, res) {
   return true
 }
 
+function requireAdmin(req, res) {
+  if (!requireAuth(req, res)) return false
+  const role = req.auth.role
+  if (role !== 'super_admin' && role !== 'admin') {
+    send(res, 403, { message: 'غير مصرح بإدارة المخازن' })
+    return false
+  }
+  return true
+}
+
 function assertRoleCreatableByRequester(requesterRole, targetRole) {
   if (requesterRole === 'super_admin') return
   if (requesterRole === 'admin' && targetRole !== 'super_admin') return
@@ -239,6 +249,13 @@ function parseUrl(req) {
 }
 
 // ----- Handlers -----
+function normalizeHistorySearch(value) {
+  return String(value || '').trim().toLowerCase()
+    .replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 1632))
+    .replace(/[۰-۹]/g, (digit) => String(digit.charCodeAt(0) - 1776))
+    .replace(/٪/g, '%')
+}
+
 const handlers = {
   'GET /api/v1/auth/status': async (req, res) => {
     const n = await db.countUsers()
@@ -412,13 +429,9 @@ const handlers = {
     send(res, 200, { data: list, total: list.length, debt_alert_threshold_egp })
   },
   'POST /api/v1/clients': async (req, res, body) => {
-    if (!requireAuth(req, res)) return
-    const payload = { ...body }
-    if (req.auth.role === 'staff') {
-      payload.initial_debt = 0
-    }
-    const row = await db.createClient(payload)
-    send(res, 200, req.auth.role === 'staff' ? sanitizeClientForStaff(row) : row)
+    if (!requireNotStaff(req, res)) return
+    const row = await db.createClient(body)
+    send(res, 200, row)
   },
   'GET /api/v1/clients/:id/account-statement': async (req, res, _body, { pathParts, query }) => {
     if (!requireNotStaff(req, res)) return
@@ -510,20 +523,15 @@ const handlers = {
     send(res, 200, req.auth.role === 'staff' ? sanitizeClientForStaff(c) : c)
   },
   'PATCH /api/v1/clients/:id': async (req, res, body, { pathParts }) => {
-    if (!requireAuth(req, res)) return
+    if (!requireNotStaff(req, res)) return
     const id = parseInt(pathParts[1], 10)
     const c = await db.getClientById(id)
     if (!c) return send(res, 404, { message: 'العميل غير موجود' })
-    let patch = body
-    if (req.auth.role === 'staff') {
-      patch = { ...body }
-      delete patch.initial_debt
-    }
-    const row = await db.updateClient(id, patch)
-    send(res, 200, req.auth.role === 'staff' ? sanitizeClientForStaff(row) : row)
+    const row = await db.updateClient(id, body)
+    send(res, 200, row)
   },
   'DELETE /api/v1/clients/:id': async (req, res, _body, { pathParts }) => {
-    if (!requireAuth(req, res)) return
+    if (!requireNotStaff(req, res)) return
     const id = parseInt(pathParts[1], 10)
     const c = await db.getClientById(id)
     if (!c) return send(res, 404, { message: 'العميل غير موجود' })
@@ -589,12 +597,10 @@ const handlers = {
   },
 
   'POST /api/v1/clients/:id/barns': async (req, res, body, { pathParts }) => {
-    if (!requireAuth(req, res)) return
+    if (!requireNotStaff(req, res)) return
     const clientId = parseInt(pathParts[1], 10)
-    const payload = { ...body }
-    if (req.auth.role === 'staff') payload.initial_debt = 0
-    const row = await db.createBarn(clientId, payload)
-    send(res, 200, req.auth.role === 'staff' ? sanitizeBarnForStaff(row) : row)
+    const row = await db.createBarn(clientId, body)
+    send(res, 200, row)
   },
   'GET /api/v1/barns/:id/account-statement': async (req, res, _body, { pathParts, query }) => {
     if (!requireNotStaff(req, res)) return
@@ -678,6 +684,26 @@ const handlers = {
     if (!result) return send(res, 404, { message: 'الدورة غير موجودة' })
     send(res, 200, result)
   },
+  'POST /api/v1/barns/:id/billing-cycles/close-and-start': async (req, res, body, { pathParts }) => {
+    if (!requireAdmin(req, res)) return
+    try {
+      send(res, 200, await db.closeAndStartBarnBillingCycle(Number(pathParts[1]), body))
+    } catch (e) {
+      send(res, 400, { message: e.message || 'تعذر إغلاق الدورة وبدء دورة جديدة' })
+    }
+  },
+  'POST /api/v1/barns/:id/debt-reallocations': async (req, res, body, { pathParts }) => {
+    if (!requireAdmin(req, res)) return
+    try {
+      send(res, 200, await db.reallocateBarnDebt(Number(pathParts[1]), body, req.auth.sub || req.auth.id))
+    } catch (e) {
+      send(res, e.status || 500, { message: e.status ? e.message : 'تعذر حفظ الإحلال' })
+    }
+  },
+  'GET /api/v1/barns/:id/debt-reallocations': async (req, res, _body, { pathParts }) => {
+    if (!requireAdmin(req, res)) return
+    send(res, 200, await db.getBarnReallocations(Number(pathParts[1])))
+  },
   'GET /api/v1/barns/:id/balance': async (req, res, _body, { pathParts, query }) => {
     if (!requireNotStaff(req, res)) return
     const id = parseInt(pathParts[1], 10)
@@ -697,20 +723,21 @@ const handlers = {
     send(res, 200, req.auth.role === 'staff' ? sanitizeBarnForStaff(b) : b)
   },
   'PATCH /api/v1/barns/:id': async (req, res, body, { pathParts }) => {
-    if (!requireAuth(req, res)) return
+    if (!requireNotStaff(req, res)) return
     const id = parseInt(pathParts[1], 10)
     const b = await db.getBarnById(id)
     if (!b) return send(res, 404, { message: 'العنبر غير موجود' })
-    let patch = body
-    if (req.auth.role === 'staff') {
-      patch = { ...body }
-      delete patch.initial_debt
+    if (body.archived !== undefined) {
+      if (typeof body.archived !== 'boolean') return send(res, 400, { message: 'حالة الأرشفة غير صالحة' })
+      body.archived_at = body.archived ? new Date().toISOString() : null
+    } else {
+      delete body.archived_at
     }
-    const row = await db.updateBarn(id, patch)
-    send(res, 200, req.auth.role === 'staff' ? sanitizeBarnForStaff(row) : row)
+    const row = await db.updateBarn(id, body)
+    send(res, 200, row)
   },
   'DELETE /api/v1/barns/:id': async (req, res, _body, { pathParts }) => {
-    if (!requireAuth(req, res)) return
+    if (!requireNotStaff(req, res)) return
     const id = parseInt(pathParts[1], 10)
     const b = await db.getBarnById(id)
     if (!b) return send(res, 404, { message: 'العنبر غير موجود' })
@@ -721,6 +748,22 @@ const handlers = {
   'GET /api/v1/warehouses': async (req, res) => {
     if (!requireAuth(req, res)) return
     send(res, 200, await db.getWarehouses())
+  },
+  'POST /api/v1/warehouses': async (req, res, body) => {
+    if (!requireAdmin(req, res)) return
+    const nameAr = String(body.name_ar ?? '').trim()
+    if (!nameAr) return send(res, 400, { message: 'اسم المخزن مطلوب' })
+    if (nameAr.length > 80) return send(res, 400, { message: 'اسم المخزن طويل جداً' })
+    const row = await db.createWarehouse({ name_ar: nameAr, name_en: body.name_en })
+    send(res, 201, row)
+  },
+  'DELETE /api/v1/warehouses/:id': async (req, res, _body, { pathParts }) => {
+    if (!requireAdmin(req, res)) return
+    const id = parseInt(pathParts[1], 10)
+    if (!Number.isInteger(id) || id <= 0) {
+      return send(res, 400, { message: 'معرف المخزن غير صالح' })
+    }
+    send(res, 200, await db.deactivateWarehouse(id))
   },
   'GET /api/v1/warehouses/:id/stock-map': async (req, res, _body, { pathParts }) => {
     if (!requireAuth(req, res)) return
@@ -1065,11 +1108,16 @@ const handlers = {
 
   'GET /api/v1/invoices': async (req, res, _body, { query }) => {
     if (!requireAuth(req, res)) return
-    const limit = Math.min(parseInt(query.limit, 10) || 50, 200)
+    const limit = Math.max(1, Math.min(parseInt(query.limit, 10) || 50, 200))
+    const requestedPage = Math.max(1, parseInt(query.page, 10) || 1)
+    const page = query.page == null ? undefined : Number.isSafeInteger((requestedPage - 1) * limit) ? requestedPage : 1
+    const search = normalizeHistorySearch(query.search)
     const unpaidOnly = query.unpaid === '1' || query.unpaid === 'true'
     const warehouseId = query.warehouse_id != null && query.warehouse_id !== '' ? parseInt(query.warehouse_id, 10) : undefined
-    const list = await db.getInvoices({
+    const result = await db.getInvoices({
       limit,
+      page,
+      search,
       payment_method: query.payment_method || undefined,
       warehouse_id: Number.isFinite(warehouseId) ? warehouseId : undefined,
       client_id: query.client_id ? parseInt(query.client_id, 10) : undefined,
@@ -1078,11 +1126,12 @@ const handlers = {
       to: query.to || undefined,
       unpaid_only: unpaidOnly,
     })
+    const { data: list, total } = Array.isArray(result) ? { data: result, total: result.length } : result
     if (req.auth.role === 'staff') {
       const data = list.map((inv) => sanitizeInvoiceForStaff(inv))
-      return send(res, 200, { data, total: data.length })
+      return send(res, 200, { data, total })
     }
-    send(res, 200, { data: list, total: list.length })
+    send(res, 200, { data: list, total })
   },
   'POST /api/v1/invoices': async (req, res, body) => {
     if (!requireAuth(req, res)) return
@@ -1199,17 +1248,24 @@ const handlers = {
   },
   'GET /api/v1/payments': async (req, res, _body, { query }) => {
     if (!requireAuth(req, res)) return
-    const limit = Math.min(parseInt(query.limit, 10) || 50, 200)
+    const limit = Math.max(1, Math.min(parseInt(query.limit, 10) || 50, 200))
+    const requestedPage = Math.max(1, parseInt(query.page, 10) || 1)
+    const page = query.page == null ? undefined : Number.isSafeInteger((requestedPage - 1) * limit) ? requestedPage : 1
+    const search = normalizeHistorySearch(query.search)
     const clientId = query.client_id && query.client_id !== 'undefined' ? parseInt(query.client_id, 10) : undefined
     const barnId = query.barn_id && query.barn_id !== 'undefined' ? parseInt(query.barn_id, 10) : undefined
     const paymentMethod = query.payment_method || undefined
-    const list = await db.getPayments({
+    const result = await db.getPayments({
       limit,
+      page,
+      search,
       client_id: clientId && !isNaN(clientId) ? clientId : undefined,
       barn_id: barnId && !isNaN(barnId) ? barnId : undefined,
+      from: query.from || undefined,
+      to: query.to || undefined,
       payment_method: paymentMethod
     })
-    send(res, 200, { data: list, total: list.length })
+    send(res, 200, Array.isArray(result) ? { data: result, total: result.length } : result)
   },
   'POST /api/v1/payments': async (req, res, body) => {
     if (!requireNotStaff(req, res)) return
@@ -1229,6 +1285,17 @@ const handlers = {
       send(res, 204)
     } catch (e) {
       send(res, 400, { message: e?.message || 'تعذر إلغاء الدفعة' })
+    }
+  },
+  'PATCH /api/v1/payments/:id': async (req, res, body, { pathParts }) => {
+    if (!requireNotStaff(req, res)) return
+    const id = parseInt(pathParts[1], 10)
+    if (!Number.isFinite(id)) return send(res, 400, { message: 'معرف الدفعة غير صالح' })
+    try {
+      const row = await db.updatePayment(id, body)
+      send(res, 200, row)
+    } catch (e) {
+      send(res, 400, { message: e?.message || 'تعذر تعديل الدفعة' })
     }
   },
 
@@ -1402,8 +1469,8 @@ function routeKey(method, path) {
   if (parts[0] === 'barns' && parts.length === 4 && parts[2] === 'billing-cycles' && parts[3] === 'start') {
     return `${method} ${base}/barns/:id/billing-cycles/start`
   }
-  if (parts[0] === 'barns' && parts.length === 4 && parts[2] === 'billing-cycles' && parts[3] === 'end') {
-    return `${method} ${base}/barns/:id/billing-cycles/end`
+  if (parts[0] === 'barns' && parts.length === 4 && parts[2] === 'billing-cycles' && ['end', 'close-and-start'].includes(parts[3])) {
+    return `${method} ${base}/barns/:id/billing-cycles/${parts[3]}`
   }
   if (parts[0] === 'barns' && parts.length === 3 && parts[2] === 'billing-cycles') {
     return `${method} ${base}/barns/:id/billing-cycles`
@@ -1424,11 +1491,15 @@ function routeKey(method, path) {
   if (parts[0] === 'settings') return `${method} ${base}/settings`
   if (parts[0] === 'bag-instances' && parts[1]) return `${method} ${base}/bag-instances/:id`
   if (parts[0] === 'batches' && parts[1]) return `${method} ${base}/batches/:id`
+  if (parts[0] === 'barns' && parts.length === 3 && ['balance', 'debt-reallocations'].includes(parts[2])) return `${method} ${base}/barns/:id/${parts[2]}`
   if (parts[0] === 'barns' && parts.length >= 2) return `${method} ${base}/barns/:id`
   if (parts[0] === 'warehouses' && parts.length >= 3) {
     if (parts[2] === 'stock-map') return `${method} ${base}/warehouses/:id/stock-map`
     if (parts[2] === 'products-with-stock') return `${method} ${base}/warehouses/:id/products-with-stock`
     if (parts[2] === 'batches') return `${method} ${base}/warehouses/:id/batches`
+  }
+  if (parts[0] === 'warehouses' && parts.length === 2) {
+    return `${method} ${base}/warehouses/:id`
   }
   if (parts[0] === 'warehouses') return `${method} ${base}/warehouses`
   if (parts[0] === 'categories') {
@@ -1507,16 +1578,17 @@ const server = http.createServer(async (req, res) => {
   }
 
   const { path, pathParts, query } = parseUrl(req)
-  const key = routeKey(req.method, path)
-  const handler = handlers[key]
   let body
   try { body = await parseBody(req) } catch (_) { body = {} }
+
+  const key = routeKey(req.method, path)
+  const handler = handlers[key]
 
   if (handler) {
     try {
       await handler(req, res, body, { pathParts, query })
     } catch (e) {
-      send(res, 500, { message: e.message || 'Internal error' })
+      send(res, Number(e.status) || 500, { message: e.message || 'Internal error' })
     }
   } else if (
     process.env.NODE_ENV === 'production' &&

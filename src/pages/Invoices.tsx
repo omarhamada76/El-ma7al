@@ -1,90 +1,42 @@
-import { useState, useEffect, useCallback } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Plus, ArrowLeft } from 'lucide-react'
 import { getInvoices } from '@/api/invoices'
 import { getWarehouses } from '@/api/warehouses'
-import { cn, formatCurrency, formatDate } from '@/lib/utils'
-import { paymentMethodLabel } from '@/lib/invoicePdf'
+import { formatCurrency, formatDate } from '@/lib/utils'
+import PaymentMethodBadge from '@/components/PaymentMethodBadge'
+import HistoryFilters from '@/components/HistoryFilters'
+import HistoryPagination from '@/components/HistoryPagination'
+import { useHistoryParams } from '@/hooks/useHistoryParams'
+
+const PAGE_SIZE = 50
 
 export default function Invoices() {
-  const [searchParams, setSearchParams] = useSearchParams()
-  /** فلترة آجل / كاش حسب payment_method في الفاتورة */
-  const [paymentMethodFilter, setPaymentMethodFilter] = useState('')
-  const [warehouseId, setWarehouseId] = useState<number | undefined>(undefined)
-  const [searchQuery, setSearchQuery] = useState('')
-  const [dateInput, setDateInput] = useState('')
-  /** نطاق التاريخ المرسل للـ API (من — إلى) */
-  const [filterFrom, setFilterFrom] = useState('')
-  const [filterTo, setFilterTo] = useState('')
-  const [unpaidOnly, setUnpaidOnly] = useState(false)
-
-  const syncFromUrl = useCallback(() => {
-    setPaymentMethodFilter(searchParams.get('payment_method') || '')
-    const w = searchParams.get('warehouse_id')
-    setWarehouseId(w && w !== '' ? Number(w) : undefined)
-    setSearchQuery(searchParams.get('search') || '')
-    const f = searchParams.get('from') || ''
-    const t = searchParams.get('to') || ''
-    setFilterFrom(f)
-    setFilterTo(t)
-    if (f && t && f === t) setDateInput(f)
-    else if (f && !t) {
-      setDateInput(f)
-    }
-    setUnpaidOnly(searchParams.get('unpaid') === '1')
-  }, [searchParams])
-
-  useEffect(() => {
-    syncFromUrl()
-  }, [syncFromUrl])
+  const { params, page, from, to, invalidRange, updateFilters, changePage } = useHistoryParams()
+  const paymentMethodFilter = params.get('payment_method') || ''
+  const warehouseId = Number(params.get('warehouse_id')) || undefined
+  const search = params.get('search') || ''
+  const unpaidOnly = params.get('unpaid') === '1'
 
   const { data: warehouses = [] } = useQuery({
     queryKey: ['warehouses'],
     queryFn: getWarehouses,
   })
-  const { data, isLoading } = useQuery({
-    queryKey: ['invoices', paymentMethodFilter, warehouseId, searchQuery, filterFrom, filterTo, unpaidOnly],
-    queryFn: () =>
-      getInvoices({
-        payment_method: paymentMethodFilter || undefined,
-        warehouse_id: warehouseId,
-        search: searchQuery || undefined,
-        from: filterFrom || undefined,
-        to: filterTo || undefined,
-        unpaid: unpaidOnly || undefined,
-        limit: 50,
-      }),
-  })
-
-  function writeUrl(next: {
-    payment_method?: string
-    warehouse_id?: number | undefined
-    search?: string
-    from?: string
-    to?: string
-    unpaid?: boolean
-  }) {
-    const p = new URLSearchParams(searchParams)
-    const setOrDel = (key: string, val: string | undefined) => {
-      if (val != null && val !== '') p.set(key, val)
-      else p.delete(key)
-    }
-    if (next.payment_method !== undefined) setOrDel('payment_method', next.payment_method || undefined)
-    if (next.warehouse_id !== undefined) {
-      if (next.warehouse_id != null && Number.isFinite(next.warehouse_id)) {
-        p.set('warehouse_id', String(next.warehouse_id))
-      } else p.delete('warehouse_id')
-    }
-    if (next.search !== undefined) setOrDel('search', next.search || undefined)
-    if (next.from !== undefined) setOrDel('from', next.from || undefined)
-    if (next.to !== undefined) setOrDel('to', next.to || undefined)
-    if (next.unpaid !== undefined) {
-      if (next.unpaid) p.set('unpaid', '1')
-      else p.delete('unpaid')
-    }
-    setSearchParams(p, { replace: true })
+  const filters = {
+    payment_method: paymentMethodFilter,
+    warehouse_id: warehouseId,
+    search: search.trim(),
+    from,
+    to,
+    unpaid: unpaidOnly,
+    page,
+    limit: PAGE_SIZE,
   }
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ['invoices', filters],
+    queryFn: () => getInvoices(filters),
+    enabled: !invalidRange,
+  })
 
   const invoices = data?.data ?? []
 
@@ -94,21 +46,17 @@ export default function Invoices() {
         <h1 className="text-xl sm:text-2xl font-bold">سجل الفواتير</h1>
         <Link
           to="/invoices/new"
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-primary-600 text-white hover:bg-primary-700 font-medium"
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-primary-600 to-primary-500 text-white hover:from-primary-700 hover:to-primary-600 shadow-sm shadow-primary-500/10 hover:shadow-primary-500/20 active:scale-[0.98] transition-all font-medium"
         >
           <Plus className="w-4 h-4" />
           فاتورة جديدة
         </Link>
       </div>
 
-      <div className="flex flex-wrap gap-3">
+      <div className="flex flex-wrap items-end gap-3">
         <select
           value={paymentMethodFilter}
-          onChange={(e) => {
-            const v = e.target.value
-            setPaymentMethodFilter(v)
-            writeUrl({ payment_method: v })
-          }}
+          onChange={(e) => updateFilters({ payment_method: e.target.value })}
           className="px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800"
         >
           <option value="">جميع الحالات</option>
@@ -117,11 +65,7 @@ export default function Invoices() {
         </select>
         <select
           value={warehouseId ?? ''}
-          onChange={(e) => {
-            const id = e.target.value ? Number(e.target.value) : undefined
-            setWarehouseId(id)
-            writeUrl({ warehouse_id: id })
-          }}
+          onChange={(e) => updateFilters({ warehouse_id: e.target.value })}
           className="px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800"
         >
           <option value="">جميع المخازن</option>
@@ -132,61 +76,27 @@ export default function Invoices() {
           ))}
         </select>
         <input
-          type="text"
-          value={searchQuery}
-          onChange={(e) => {
-            const v = e.target.value
-            setSearchQuery(v)
-            writeUrl({ search: v })
-          }}
-          placeholder="ابحث باسم العنبر، العميل، الفاتورة..."
+          type="search"
+          aria-label="بحث في سجل الفواتير"
+          value={search}
+          onChange={(e) => updateFilters({ search: e.target.value })}
+          placeholder="بحث برقم الفاتورة أو اسم العميل أو العنبر"
           className="px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 w-full sm:w-64 placeholder:text-gray-400 text-sm font-medium"
         />
-        <input
-          type="date"
-          value={dateInput}
-          onChange={(e) => setDateInput(e.target.value)}
-          className="px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800"
-        />
-        <button
-          type="button"
-          onClick={() => {
-            if (!dateInput) return
-            setFilterFrom(dateInput)
-            setFilterTo(dateInput)
-            writeUrl({ from: dateInput, to: dateInput })
-          }}
-          className="px-3 py-2 rounded-lg bg-primary-600 text-white hover:bg-primary-700 text-sm font-medium"
-        >
-          بحث بالتاريخ
-        </button>
+        <HistoryFilters from={from} to={to} onChange={(key, value) => updateFilters({ [key]: value })} />
         <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 cursor-pointer text-sm">
           <input
             type="checkbox"
             checked={unpaidOnly}
-            onChange={(e) => {
-              const v = e.target.checked
-              setUnpaidOnly(v)
-              writeUrl({ unpaid: v })
-            }}
+            onChange={(e) => updateFilters({ unpaid: e.target.checked ? '1' : '' })}
             className="rounded border-gray-400"
           />
           غير مسددة فقط
         </label>
-        {(filterFrom || filterTo || unpaidOnly) && (
+        {(from || to || unpaidOnly) && (
           <button
             type="button"
-            onClick={() => {
-              setDateInput('')
-              setFilterFrom('')
-              setFilterTo('')
-              setUnpaidOnly(false)
-              const p = new URLSearchParams(searchParams)
-              p.delete('from')
-              p.delete('to')
-              p.delete('unpaid')
-              setSearchParams(p, { replace: true })
-            }}
+            onClick={() => updateFilters({ from: '', to: '', unpaid: '' })}
             className="px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm"
           >
             مسح التاريخ والمتبقي
@@ -195,7 +105,9 @@ export default function Invoices() {
       </div>
 
       <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden">
-        {isLoading ? (
+        {invalidRange ? null : isError && !data ? (
+          <p role="alert" className="p-8 text-center">تعذر تحميل سجل الفواتير.</p>
+        ) : isLoading ? (
           <div className="p-8 space-y-3">
             {[1, 2, 3, 4, 5].map((i) => (
               <div
@@ -206,7 +118,7 @@ export default function Invoices() {
           </div>
         ) : invoices.length === 0 ? (
           <p className="p-8 text-center text-gray-500 dark:text-gray-400">
-            لا توجد فواتير. أنشئ فاتورة جديدة.
+            {search || from || to || unpaidOnly || paymentMethodFilter || warehouseId ? 'لا توجد فواتير مطابقة للفلاتر.' : 'لا توجد فواتير في هذه الصفحة.'}
           </p>
         ) : (
           <div>
@@ -223,12 +135,7 @@ export default function Invoices() {
                       <p className="font-bold text-gray-900 dark:text-gray-100 text-base">#{inv.id}</p>
                       <p className="text-gray-500 dark:text-gray-400 text-xs">{formatDate(inv.created_at)}</p>
                     </div>
-                    <span className={cn(
-                      "px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider",
-                      inv.payment_method === 'cash' ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"
-                    )}>
-                      {paymentMethodLabel(inv.payment_method)}
-                    </span>
+                    <PaymentMethodBadge method={inv.payment_method} className="rounded-full text-[10px]" />
                   </div>
                   <div className="grid grid-cols-2 gap-2 pt-1">
                     <div className="min-w-0">
@@ -306,12 +213,7 @@ export default function Invoices() {
                       <td className="py-3 px-4 text-primary-600 dark:text-primary-400 font-bold">{formatCurrency(inv.total_amount)}</td>
                       <td className="py-3 px-4">{formatCurrency(inv.paid_amount)}</td>
                       <td className="py-3 px-4">
-                        <span className={cn(
-                          "px-2 py-0.5 rounded-full text-xs font-medium",
-                          inv.payment_method === 'cash' ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"
-                        )}>
-                          {paymentMethodLabel(inv.payment_method)}
-                        </span>
+                        <PaymentMethodBadge method={inv.payment_method} className="rounded-full" />
                       </td>
                       <td className="py-3 px-4 text-left">
                         <Link
@@ -328,6 +230,9 @@ export default function Invoices() {
               </table>
             </div>
           </div>
+        )}
+        {!invalidRange && data && (
+          <HistoryPagination page={page} total={data.total} pageSize={PAGE_SIZE} onChange={changePage} />
         )}
       </div>
     </div>

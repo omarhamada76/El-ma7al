@@ -89,24 +89,36 @@ async function routePaymentWithClient(q: any, paymentRow: any) {
   
   if (method === 'cash') {
     await q(
-      `INSERT INTO safe_transactions (type, amount, reference_type, reference_id, created_at)
-       VALUES ('customer_payment_in', $1, 'payment', $2, NOW())`,
-      [amount, paymentRow.id]
+      `INSERT INTO safe_transactions (type, amount, reference_type, reference_id, created_at, created_by)
+       VALUES ('customer_payment_in', $1, 'payment', $2, NOW(), $3)`,
+      [amount, paymentRow.id, paymentRow.created_by ?? null]
     )
   } else if (method === 'vodafone_cash' || method === 'instapay') {
     await q(
-      `INSERT INTO wallet_transactions (type, amount, wallet_id, reference_type, reference_id, created_at)
-       VALUES ('invoice_payment_in', $1, $2, 'payment', $3, NOW())`,
-      [amount, paymentRow.wallet_id ?? null, paymentRow.id]
+      `INSERT INTO wallet_transactions (type, amount, wallet_id, reference_type, reference_id, created_at, created_by)
+       VALUES ('invoice_payment_in', $1, $2, 'payment', $3, NOW(), $4)`,
+      [amount, paymentRow.wallet_id ?? null, paymentRow.id, paymentRow.created_by ?? null]
     )
   }
 }
 
 export async function insertPaymentWithRouting(q: any, payload: any) {
+  let billingCycleId = payload.billing_cycle_id ?? null
+  if (!billingCycleId && payload.client_id) {
+    const oc = await q('SELECT id FROM client_billing_cycles WHERE client_id = $1 AND ended_at IS NULL ORDER BY id DESC LIMIT 1', [payload.client_id])
+    billingCycleId = oc.rows[0]?.id ?? null
+  }
+
+  let barnBillingCycleId = payload.barn_billing_cycle_id ?? null
+  if (!barnBillingCycleId && payload.barn_id) {
+    const ob = await q('SELECT id FROM barn_billing_cycles WHERE barn_id = $1 AND ended_at IS NULL ORDER BY id DESC LIMIT 1', [payload.barn_id])
+    barnBillingCycleId = ob.rows[0]?.id ?? null
+  }
+
   const res = await q(
     `INSERT INTO payments
-     (client_id, barn_id, amount, payment_method, notes, payment_date, created_at, billing_cycle_id, barn_billing_cycle_id, invoice_id, wallet_id)
-     VALUES ($1, $2, $3, $4, $5, $6, NOW(), $7, $8, $9, $10)
+     (client_id, barn_id, amount, payment_method, notes, payment_date, created_at, created_by, billing_cycle_id, barn_billing_cycle_id, invoice_id, wallet_id)
+     VALUES ($1, $2, $3, $4, $5, $6, NOW(), $7, $8, $9, $10, $11)
      RETURNING *`,
     [
       payload.client_id,
@@ -115,8 +127,9 @@ export async function insertPaymentWithRouting(q: any, payload: any) {
       payload.payment_method || 'cash',
       payload.notes ?? null,
       payload.payment_date || new Date().toISOString().slice(0, 10),
-      payload.billing_cycle_id ?? null,
-      payload.barn_billing_cycle_id ?? null,
+      payload.created_by ?? null,
+      billingCycleId,
+      barnBillingCycleId,
       payload.invoice_id ?? null,
       payload.wallet_id ?? null
     ]
@@ -131,7 +144,7 @@ export async function allocateFromSpecificBag(q: any, bagId: number, productId: 
     `SELECT id, batch_id, kg_remaining, status
      FROM bag_instances
      WHERE id = $1 AND product_id = $2 AND warehouse_id = $3`,
-    [bagId, productId, warehouseId]
+     [bagId, productId, warehouseId]
   )
   const bag = row.rows[0]
   if (!bag) throw new Error('الشكارة غير موجودة أو لا تطابق المخزن')
@@ -191,7 +204,7 @@ export async function createInvoiceInternal(q: any, data: any) {
   const insInv = await q(
     `INSERT INTO invoices
      (client_id, barn_id, warehouse_id, customer_name, total_amount, paid_amount, remaining_amount, profit_amount, payment_method, status, notes, discount_amount, created_at, created_by, billing_cycle_id, barn_billing_cycle_id, due_date)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NOW(),NULL,$13,$14,$15)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NOW(),$13,$14,$15,$16)
      RETURNING id`,
     [
       data.client_id,
@@ -206,6 +219,7 @@ export async function createInvoiceInternal(q: any, data: any) {
       status,
       data.notes ?? null,
       discountAmount,
+      data.created_by ?? null,
       billingCycleId,
       barnBillingCycleId,
       dueDate

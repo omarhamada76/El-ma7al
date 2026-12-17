@@ -47,18 +47,24 @@ export interface BarnBalance {
   total_paid: number
   balance: number
   profit?: number
+  reallocated_in?: number
+  reallocated_out?: number
 }
 
 export interface Barn {
+  archived_at?: string | null
   id: number
   client_id: number
   name: string
+  client_name?: string
   initial_debt: number
   total_invoices: number
   total_profit: number
   total_account: number
   total_paid: number
   balance: number
+  reallocated_in?: number
+  reallocated_out?: number
   created_at: string
   updated_at: string
 }
@@ -109,6 +115,7 @@ export interface Product {
   warehouse_stock?: number | null
   /** Nearest expiry date among active batches */
   nearest_expiry?: string | null
+  report_expiry_date?: string | null
 }
 
 export interface ProductWarehouseStock {
@@ -360,17 +367,18 @@ export interface AccountStatementRow {
   date: string
   /** Full timestamp used for stable same-day ordering (oldest -> newest). */
   sort_at?: string
-  type: 'invoice' | 'payment'
+  type: 'invoice' | 'payment' | 'return' | 'debt_reallocation_in' | 'debt_reallocation_out'
   description: string
   quantity: number | null
   unit_price: number | null
   amount: number
-  direction: 'debit' | 'credit'
+  direction: 'debit' | 'credit' | 'none'
   running_balance: number
   invoice_id?: number
   payment_id?: number
+  reallocation_id?: number
   /** سطور الفاتورة لعرض البيان (اختياري) */
-  items?: { product_name: string; quantity: number; total_price?: number }[]
+  items?: { id?: number | string; product_name: string; quantity: number; total_price?: number }[]
   payment_method?: string
   settled_at?: string | null
   barn_name?: string | null

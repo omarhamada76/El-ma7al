@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS clients (
   pinned INTEGER DEFAULT 0,
   pinned_at TEXT,
   notes TEXT,
+  credit_limit REAL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );

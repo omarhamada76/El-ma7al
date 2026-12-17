@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { FileSpreadsheet, Phone, MessageCircle, Plus, ArrowRight, ArrowLeft, Pencil, Trash2, Search } from 'lucide-react'
+import { FileSpreadsheet, Phone, MessageCircle, Plus, ArrowRight, ArrowLeft, Pencil, Trash2, Search, Archive, ArchiveRestore } from 'lucide-react'
 import { getClient, getClientBarns, getClientBalance, updateClient, deleteClient } from '@/api/clients'
 import { createBarn, updateBarn } from '@/api/barns'
 import { getPayments } from '@/api/payments'
@@ -29,6 +29,18 @@ export default function ClientDetail() {
   const [addBarnOpen, setAddBarnOpen] = useState(false)
   const [editBarn, setEditBarn] = useState<{ id: number; name: string; initial_debt: number } | null>(null)
   const [barnSearch, setBarnSearch] = useState('')
+  const [showArchivedBarns, setShowArchivedBarns] = useState(false)
+  const archiveBarnMutation = useMutation({
+    mutationFn: ({ barnId, archived }: { barnId: number; archived: boolean }) =>
+      updateBarn(String(barnId), { archived }),
+    onSuccess: async (barn) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['client', id, 'barns'] }),
+        queryClient.invalidateQueries({ queryKey: ['barn', String(barn.id)] }),
+        queryClient.invalidateQueries({ queryKey: ['barns'] }),
+      ])
+    },
+  })
   
   const { data: discountsData, isLoading: isDiscountsLoading } = useQuery({
     queryKey: ['client', id, 'discounts'],
@@ -89,7 +101,9 @@ export default function ClientDetail() {
     enabled: !!id && showFinancials,
   })
   
-  const filteredBarns = barns.filter((barn) =>
+  const archivedBarnCount = barns.filter((barn) => barn.archived_at).length
+  const visibleBarns = barns.filter((barn) => Boolean(barn.archived_at) === showArchivedBarns)
+  const filteredBarns = visibleBarns.filter((barn) =>
     barn.name.toLowerCase().includes(barnSearch.toLowerCase())
   )
 
@@ -139,23 +153,27 @@ export default function ClientDetail() {
               كشف الحساب
             </Link>
           )}
-          <button
-            type="button"
-            onClick={() => setEditOpen(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700 font-medium"
-          >
-            <Pencil className="w-4 h-4" />
-            تعديل
-          </button>
-          <button
-            type="button"
-            onClick={handleDeleteClient}
-            disabled={deleteClientMutation.isPending}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 font-medium disabled:opacity-50"
-          >
-            <Trash2 className="w-4 h-4" />
-            حذف
-          </button>
+          {showFinancials && (
+            <>
+              <button
+                type="button"
+                onClick={() => setEditOpen(true)}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700 font-medium"
+              >
+                <Pencil className="w-4 h-4" />
+                تعديل
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteClient}
+                disabled={deleteClientMutation.isPending}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 font-medium disabled:opacity-50"
+              >
+                <Trash2 className="w-4 h-4" />
+                حذف
+              </button>
+            </>
+          )}
         </div>
       </div>
       <AddClientModal
@@ -272,16 +290,7 @@ export default function ClientDetail() {
           </div>
         </div>
       )}
-      {!showFinancials && (
-        <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-          <Link
-            to={`/payments/new?client_id=${encodeURIComponent(id ?? '')}`}
-            className="inline-flex items-center gap-2 text-primary-600 dark:text-primary-400 font-medium hover:underline"
-          >
-            <Plus className="w-4 h-4" /> تسجيل سداد عميل
-          </Link>
-        </div>
-      )}
+
 
       <div>
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-4 gap-3 bg-gray-50/50 dark:bg-gray-800/30 p-3 rounded-xl border border-gray-100 dark:border-gray-700/50">
@@ -298,15 +307,49 @@ export default function ClientDetail() {
               />
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setAddBarnOpen(true)}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-primary-600 text-white hover:bg-primary-700 font-bold shadow-sm transition-all active:scale-95"
-          >
-            <Plus className="w-4 h-4" />
-            إضافة عنبر جديد
-          </button>
+          {showFinancials && (
+            <button
+              type="button"
+              onClick={() => setAddBarnOpen(true)}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-primary-600 text-white hover:bg-primary-700 font-bold shadow-sm transition-all active:scale-95"
+            >
+              <Plus className="w-4 h-4" />
+              إضافة عنبر جديد
+            </button>
+          )}
         </div>
+        <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label="عرض العنابر">
+          {[
+            { archived: false, label: 'العنابر النشطة', count: barns.length - archivedBarnCount },
+            { archived: true, label: 'العنابر المؤرشفة', count: archivedBarnCount },
+          ].map(({ archived, label, count }) => (
+            <button
+              key={label}
+              type="button"
+              aria-pressed={showArchivedBarns === archived}
+              onClick={() => {
+                setShowArchivedBarns(archived)
+                setBarnSearch('')
+                if (!archiveBarnMutation.isPending) archiveBarnMutation.reset()
+              }}
+              className={cn(
+                'inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-colors',
+                showArchivedBarns === archived
+                  ? 'border-primary-200 bg-primary-50 text-primary-700 dark:border-primary-800 dark:bg-primary-950 dark:text-primary-300'
+                  : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300'
+              )}
+            >
+              {archived && <Archive className="h-4 w-4" aria-hidden="true" />}
+              {label}
+              <span className="tabular-nums">({count})</span>
+            </button>
+          ))}
+        </div>
+        {archiveBarnMutation.isError && (
+          <p role="alert" className="mb-4 text-sm text-red-600 dark:text-red-400">
+            {archiveBarnMutation.error.message}
+          </p>
+        )}
         <AddBarnModal
           open={addBarnOpen || !!editBarn}
           onClose={() => {
@@ -325,9 +368,9 @@ export default function ClientDetail() {
             }
           }}
         />
-        {barns.length === 0 ? (
+        {visibleBarns.length === 0 ? (
           <p className="text-gray-500 dark:text-gray-400 p-8 text-center rounded-xl border border-dashed border-gray-300 dark:border-gray-600 bg-gray-50/30 dark:bg-gray-800/20">
-            لا توجد عنابر مسجلة لهذا العميل.
+            {showArchivedBarns ? 'لا توجد عنابر مؤرشفة لهذا العميل.' : 'لا توجد عنابر نشطة لهذا العميل.'}
           </p>
         ) : filteredBarns.length === 0 ? (
           <div className="text-center p-12 bg-gray-50 dark:bg-gray-800/40 rounded-2xl border-2 border-dashed border-gray-200 dark:border-gray-700">
@@ -343,13 +386,10 @@ export default function ClientDetail() {
         ) : (
           <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredBarns.map((barn) => (
-              <li key={barn.id} className="relative group">
+              <li key={barn.id} className="flex h-full flex-col overflow-hidden rounded-xl border border-gray-200 bg-white transition-colors hover:border-primary-500 dark:border-gray-700 dark:bg-gray-800">
                 <Link
                   to={`/barns/${barn.id}`}
-                  className={cn(
-                    'block p-4 rounded-xl border border-gray-200 dark:border-gray-700',
-                    'bg-white dark:bg-gray-800 hover:border-primary-500 transition-colors h-full'
-                  )}
+                  className="block flex-1 p-4"
                 >
                   <div className="flex items-center justify-between">
                     <span className="font-medium">{barn.name}</span>
@@ -367,28 +407,40 @@ export default function ClientDetail() {
                           <span>•</span>
                           <span className="text-blue-600 dark:text-blue-400">السداد: {formatCurrency(barn.total_paid)}</span>
                           <span>•</span>
-                          <span className="text-red-600 dark:text-red-400">المديونية: {formatCurrency(barn.balance)}</span>
+                          <span className="text-red-600 dark:text-red-400">المديونية: {formatCurrency(barn.balance, 4)}</span>
+                          {!!(barn.reallocated_in || barn.reallocated_out) && <span className="block text-violet-600 dark:text-violet-400">إحلال وارد: {formatCurrency(barn.reallocated_in ?? 0, 4)} — صادر: {formatCurrency(barn.reallocated_out ?? 0, 4)}</span>}
                         </span>
                       </>
                     )}
                   </p>
                 </Link>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    setEditBarn({
-                      id: barn.id,
-                      name: barn.name,
-                      initial_debt: barn.initial_debt ?? 0,
-                    })
-                  }}
-                  className="absolute left-3 top-10 p-2 rounded-lg bg-white/80 dark:bg-gray-800/80 border border-gray-200 dark:border-gray-700 shadow-sm opacity-0 group-hover:opacity-100 transition-opacity hover:text-primary-600"
-                  title="تعديل العنبر"
-                >
-                  <Pencil className="w-3.5 h-3.5" />
-                </button>
+                {showFinancials && (
+                  <div className="flex flex-wrap gap-2 border-t border-gray-100 px-4 py-2 dark:border-gray-700">
+                    <button
+                      type="button"
+                      onClick={() => setEditBarn({
+                        id: barn.id,
+                        name: barn.name,
+                        initial_debt: barn.initial_debt ?? 0,
+                      })}
+                      className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm text-gray-600 hover:bg-gray-50 dark:text-gray-300 dark:hover:bg-gray-700"
+                    >
+                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      تعديل العنبر
+                    </button>
+                    <button
+                      type="button"
+                      disabled={archiveBarnMutation.isPending}
+                      onClick={() => archiveBarnMutation.mutate({ barnId: barn.id, archived: !barn.archived_at })}
+                      className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm text-primary-700 hover:bg-primary-50 disabled:opacity-50 dark:text-primary-300 dark:hover:bg-primary-950"
+                    >
+                      {barn.archived_at
+                        ? <ArchiveRestore className="h-4 w-4" aria-hidden="true" />
+                        : <Archive className="h-4 w-4" aria-hidden="true" />}
+                      {barn.archived_at ? 'إلغاء الأرشفة' : 'أرشفة العنبر'}
+                    </button>
+                  </div>
+                )}
               </li>
             ))}
           </ul>

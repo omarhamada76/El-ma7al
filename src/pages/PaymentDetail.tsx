@@ -11,12 +11,12 @@ import {
   FileText,
   Share2,
   Trash2,
+  Pencil,
 } from 'lucide-react'
 import { getPayment, cancelPayment } from '@/api/payments'
 import { getClient } from '@/api/clients'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import {
-  paymentMethodLabel,
   createPaymentPdfBlob,
   sharePaymentPdfToWhatsApp,
   normalizeWhatsAppPhone,
@@ -25,6 +25,7 @@ import FeedbackBanner from '@/components/FeedbackBanner'
 import ConfirmDialog from '@/components/ConfirmDialog'
 import { useAuthStore } from '@/stores/auth'
 import { canViewFinancials } from '@/lib/roles'
+import PaymentMethodBadge from '@/components/PaymentMethodBadge'
 
 function num(v: unknown): number | undefined {
   if (v == null) return undefined
@@ -171,15 +172,24 @@ export default function PaymentDetail() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {canCancel && payment.invoice_id == null && (
-              <button
-                type="button"
-                onClick={() => setCancelConfirmOpen(true)}
-                disabled={cancelMutation.isPending}
-                className="inline-flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-800 hover:bg-red-100 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200 dark:hover:bg-red-900/40 disabled:opacity-50"
-              >
-                <Trash2 className="w-4 h-4" />
-                {cancelMutation.isPending ? 'جاري الإلغاء…' : (payment.payment_method === 'discount' ? 'إلغاء الخصم' : 'إلغاء السداد')}
-              </button>
+              <>
+                <Link
+                  to={`/payments/${payment.id}/edit`}
+                  className="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm font-medium text-gray-800 hover:bg-gray-100 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+                >
+                  <Pencil className="w-4 h-4" />
+                  {payment.payment_method === 'discount' ? 'تعديل الخصم' : 'تعديل السداد'}
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setCancelConfirmOpen(true)}
+                  disabled={cancelMutation.isPending}
+                  className="inline-flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-800 hover:bg-red-100 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200 dark:hover:bg-red-900/40 disabled:opacity-50"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  {cancelMutation.isPending ? 'جاري الإلغاء…' : (payment.payment_method === 'discount' ? 'إلغاء الخصم' : 'إلغاء السداد')}
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -227,12 +237,10 @@ export default function PaymentDetail() {
               <div className="flex items-start gap-2">
                 <Banknote className="w-5 h-5 text-gray-400 shrink-0 mt-0.5" />
                 <div>
-                  <p className="text-gray-500 dark:text-gray-400">
+                  <p className="text-gray-500 dark:text-gray-400 mb-1">
                     {payment.payment_method === 'discount' ? 'نوع الحركة' : 'طريقة السداد'}
                   </p>
-                  <p className="font-medium text-gray-900 dark:text-gray-100">
-                    {paymentMethodLabel(payment.payment_method)}
-                  </p>
+                  <PaymentMethodBadge method={payment.payment_method} />
                 </div>
               </div>
             </div>

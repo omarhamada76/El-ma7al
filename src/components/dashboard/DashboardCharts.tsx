@@ -136,7 +136,7 @@ export default function DashboardCharts({ from, to }: DashboardChartsProps) {
 
   return (
     <section className="space-y-4" aria-label="رسوم بيانية من قاعدة البيانات">
-      <div>
+      <div className="no-print">
         <h2 className="text-lg font-bold text-gray-900 dark:text-white">الرسوم والاتجاهات</h2>
         <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
           مبيعات يومية، توزيع حسب التصنيف، وأكثر الأصناف مبيعاً
@@ -144,11 +144,11 @@ export default function DashboardCharts({ from, to }: DashboardChartsProps) {
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        <div className="rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800/50 p-4 shadow-sm">
+        <div className="rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800/50 p-4 shadow-sm min-w-0 overflow-hidden">
           <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-100 mb-1">
             المبيعات اليومية
           </h3>
-          <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
+          <p className="text-xs text-gray-500 dark:text-gray-400 mb-3 no-print">
             {rangeActive
               ? `من ${from} إلى ${to} — من جدول الفواتير`
               : 'آخر 30 يوماً — من جدول الفواتير'}
@@ -203,90 +203,146 @@ export default function DashboardCharts({ from, to }: DashboardChartsProps) {
           </div>
         </div>
 
-        <div className="rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800/50 p-4 shadow-sm">
+        <div className="rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800/50 p-4 shadow-sm min-w-0 overflow-hidden">
           <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-100 mb-1">
             المبيعات حسب التصنيف
           </h3>
-          <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">من بنود الفواتير والمنتجات</p>
-          <div dir="ltr" className="h-[280px] w-full">
-            {catLoading ? (
-              <div className="h-full rounded-lg bg-gray-100 dark:bg-gray-800 animate-pulse" />
-            ) : !hasPie ? (
-              <p className="flex h-full items-center justify-center text-sm text-gray-500 dark:text-gray-400">
-                لا توجد مبيعات حسب التصنيف بعد
-              </p>
-            ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={pieData}
-                    dataKey="value"
-                    nameKey="name"
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={52}
-                    outerRadius={88}
-                    paddingAngle={2}
-                  >
-                    {pieData.map((_, i) => (
-                      <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />
+          <p className="text-xs text-gray-500 dark:text-gray-400 mb-3 no-print">من بنود الفواتير والمنتجات</p>
+          
+          {catLoading ? (
+            <div className="h-[280px] rounded-lg bg-gray-100 dark:bg-gray-800 animate-pulse" />
+          ) : !hasPie ? (
+            <div className="h-[280px] flex items-center justify-center text-sm text-gray-500 dark:text-gray-400">
+              لا توجد مبيعات حسب التصنيف بعد
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
+              <div dir="ltr" className="h-[250px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={pieData}
+                      dataKey="value"
+                      nameKey="name"
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={52}
+                      outerRadius={80}
+                      paddingAngle={2}
+                    >
+                      {pieData.map((_, i) => (
+                        <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      formatter={(value) => formatCurrency(Number(value ?? 0))}
+                      contentStyle={{
+                        borderRadius: '8px',
+                        border: '1px solid #e5e7eb',
+                        direction: 'rtl',
+                      }}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+              
+              <div className="overflow-x-auto max-h-[250px]">
+                <table className="responsive-table text-xs">
+                  <thead>
+                    <tr>
+                      <th className="py-2 px-2 text-right">التصنيف</th>
+                      <th className="py-2 px-2 text-right">الكمية</th>
+                      <th className="py-2 px-2 text-right">المبيعات</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {categories.filter(c => c.total_sales > 0).map((c, i) => (
+                      <tr key={i} className="hover:bg-primary-50/20 dark:hover:bg-gray-700/20">
+                        <td className="py-2 px-2 flex items-center gap-1.5 font-medium">
+                          <span
+                            className="inline-block w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: PIE_COLORS[i % PIE_COLORS.length] || '#cbd5e1' }}
+                          />
+                          {c.category}
+                        </td>
+                        <td className="py-2 px-2 tabular-nums">{c.total_quantity}</td>
+                        <td className="py-2 px-2 font-bold tabular-nums text-primary-600 dark:text-primary-400">{formatCurrency(c.total_sales)}</td>
+                      </tr>
                     ))}
-                  </Pie>
-                  <Tooltip
-                    formatter={(value) => formatCurrency(Number(value ?? 0))}
-                    contentStyle={{
-                      borderRadius: '8px',
-                      border: '1px solid #e5e7eb',
-                      direction: 'rtl',
-                    }}
-                  />
-                </PieChart>
-              </ResponsiveContainer>
-            )}
-          </div>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
-      <div className="rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800/50 p-4 shadow-sm">
+      <div className="rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800/50 p-4 shadow-sm min-w-0 overflow-hidden">
         <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-100 mb-1">
           أكثر المنتجات مبيعاً
         </h3>
-        <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">حسب إجمالي سعر البيع في البنود</p>
-        <div dir="ltr" className="h-[min(360px,50vh)] w-full min-h-[200px]">
-          {topLoading ? (
-            <div className="h-full rounded-lg bg-gray-100 dark:bg-gray-800 animate-pulse" />
-          ) : !hasBar ? (
-            <p className="flex h-full items-center justify-center text-sm text-gray-500 dark:text-gray-400 py-12">
-              لا توجد منتجات مبيعة بعد
-            </p>
-          ) : (
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={barData}
-                layout="vertical"
-                margin={{ top: 4, right: 16, left: 8, bottom: 4 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" className="stroke-gray-200 dark:stroke-gray-700" horizontal />
-                <XAxis type="number" tick={{ fontSize: 10 }} className="text-gray-500" />
-                <YAxis
-                  type="category"
-                  dataKey="name"
-                  width={120}
-                  tick={{ fontSize: 10 }}
-                  className="text-gray-600 dark:text-gray-300"
-                />
-                <Tooltip
-                  formatter={(value) => formatCurrency(Number(value ?? 0))}
-                  labelFormatter={(_, payload) =>
-                    (payload?.[0]?.payload as { fullName?: string })?.fullName ?? ''
-                  }
-                  contentStyle={{ borderRadius: '8px', direction: 'rtl' }}
-                />
-                <Bar dataKey="total_sales" fill="#0ea5e9" radius={[0, 6, 6, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          )}
-        </div>
+        <p className="text-xs text-gray-500 dark:text-gray-400 mb-3 no-print">حسب إجمالي سعر البيع في البنود</p>
+        
+        {topLoading ? (
+          <div className="h-[300px] rounded-lg bg-gray-100 dark:bg-gray-800 animate-pulse" />
+        ) : !hasBar ? (
+          <div className="h-[200px] flex items-center justify-center text-sm text-gray-500 dark:text-gray-400">
+            لا توجد منتجات مبيعة بعد
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-center">
+            <div dir="ltr" className="h-[300px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={barData}
+                  layout="vertical"
+                  margin={{ top: 4, right: 16, left: 8, bottom: 4 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" className="stroke-gray-200 dark:stroke-gray-700" horizontal />
+                  <XAxis type="number" tick={{ fontSize: 10 }} className="text-gray-500" />
+                  <YAxis
+                    type="category"
+                    dataKey="name"
+                    width={100}
+                    tick={{ fontSize: 10 }}
+                    className="text-gray-600 dark:text-gray-300"
+                  />
+                  <Tooltip
+                    formatter={(value) => formatCurrency(Number(value ?? 0))}
+                    labelFormatter={(_, payload) =>
+                      (payload?.[0]?.payload as { fullName?: string })?.fullName ?? ''
+                    }
+                    contentStyle={{ borderRadius: '8px', direction: 'rtl' }}
+                  />
+                  <Bar dataKey="total_sales" fill="#0ea5e9" radius={[0, 6, 6, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+            
+            <div className="overflow-x-auto max-h-[300px]">
+              <table className="responsive-table text-xs">
+                <thead>
+                  <tr>
+                    <th className="py-2 px-2 text-right">المنتج</th>
+                    <th className="py-2 px-2 text-right">الكمية المباعة</th>
+                    <th className="py-2 px-2 text-right">إجمالي المبيعات</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {topProducts.filter(p => p.total_sales > 0).map((p) => (
+                    <tr key={p.product_id} className="hover:bg-primary-50/20 dark:hover:bg-gray-700/20">
+                      <td className="py-2 px-2 font-medium text-gray-900 dark:text-gray-100 max-w-[180px] truncate" title={p.name}>
+                        {p.name}
+                      </td>
+                      <td className="py-2 px-2 tabular-nums">{p.total_quantity}</td>
+                      <td className="py-2 px-2 font-bold tabular-nums text-primary-600 dark:text-primary-400">{formatCurrency(p.total_sales)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </div>
     </section>
   )

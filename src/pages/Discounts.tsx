@@ -66,7 +66,7 @@ export default function Discounts() {
         </div>
         <Link
           to="/payments/new?method=discount"
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-medium transition-colors"
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-700 hover:to-amber-600 text-white shadow-sm shadow-amber-500/10 hover:shadow-amber-500/20 active:scale-[0.98] transition-all font-medium"
         >
           <Plus className="w-4 h-4" />
           تسجيل خصم جديد
@@ -82,7 +82,7 @@ export default function Discounts() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="بحث بالعميل أو العنبر أو الملاحظات..."
-            className="w-full py-2.5 pr-10 pl-4 rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-amber-500 focus:border-transparent text-sm"
+            className="w-full py-2.5 pr-10 pl-4 rounded-xl border border-gray-300 dark:border-gray-700/50 bg-white dark:bg-gray-800/50 focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 text-sm transition-all"
           />
         </div>
         <div className="relative">
@@ -90,14 +90,14 @@ export default function Discounts() {
             type="date"
             value={filterDate}
             onChange={(e) => setFilterDate(e.target.value)}
-            className="w-full sm:w-44 py-2.5 px-3 rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-amber-500 text-sm"
+            className="w-full sm:w-44 py-2.5 px-3 rounded-xl border border-gray-300 dark:border-gray-700/50 bg-white dark:bg-gray-800/50 focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 text-sm transition-all"
           />
         </div>
         {activeFilters > 0 && (
           <button
             type="button"
             onClick={() => { setSearch(''); setFilterDate('') }}
-            className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 text-sm text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+            className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-gray-300 dark:border-gray-700/50 text-sm text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800/70 transition-colors"
           >
             <X className="w-4 h-4" />
             مسح الفلاتر
@@ -111,11 +111,11 @@ export default function Discounts() {
         )}
       </div>
 
-      <div className="rounded-2xl border border-gray-200/60 dark:border-gray-700/60 bg-white dark:bg-gray-800 overflow-hidden shadow-sm">
+      <div className="responsive-table-container">
         {isLoading ? (
           <div className="p-8 space-y-3">
             {[1, 2, 3, 4, 5].map((i) => (
-              <div key={i} className="h-14 bg-gray-200 dark:bg-gray-700 rounded-xl animate-pulse" />
+              <div key={i} className="h-14 bg-gray-200 dark:bg-gray-700/40 rounded-xl animate-pulse" />
             ))}
           </div>
         ) : discounts.length === 0 ? (
@@ -134,69 +134,67 @@ export default function Discounts() {
             )}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-gray-200 dark:border-gray-700 bg-gray-50/80 dark:bg-gray-700/50 text-gray-700 dark:text-gray-300">
-                  <th className="text-right py-3 px-4 font-semibold">التاريخ</th>
-                  <th className="text-right py-3 px-4 font-semibold">العميل</th>
-                  <th className="text-right py-3 px-4 font-semibold">العنبر</th>
-                  <th className="text-right py-3 px-4 font-semibold">قيمة الخصم</th>
-                  <th className="text-right py-3 px-4 font-semibold">ملاحظات / السبب</th>
-                  <th className="text-right py-3 px-4 w-28"></th>
-                </tr>
-              </thead>
-              <tbody>
-                {discounts.map((p) => (
-                  <tr
-                    key={p.id}
-                    className="border-b border-gray-100 dark:border-gray-700/50 hover:bg-amber-50/30 dark:hover:bg-amber-900/10 transition-colors"
-                  >
-                    <td className="py-3 px-4 text-gray-600 dark:text-gray-400">{formatDate(p.payment_date)}</td>
-                    <td className="py-3 px-4">
-                      {p.client_id ? (
-                        <Link
-                          to={`/clients/${p.client_id}`}
-                          className="text-primary-600 dark:text-primary-400 hover:underline font-medium"
-                        >
-                          {p.client_name ?? `#${p.client_id}`}
-                        </Link>
-                      ) : (
-                        <span className="text-gray-400">—</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4 font-medium">
-                      {p.barn_id != null ? (
-                        <Link
-                          to={`/barns/${p.barn_id}`}
-                          className="text-primary-600 dark:text-primary-400 hover:underline"
-                        >
-                          {p.barn_name ?? `#${p.barn_id}`}
-                        </Link>
-                      ) : (
-                        <span className="text-gray-500 bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded text-xs font-normal">عام</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4 font-bold text-red-600 dark:text-red-400">
-                      {formatCurrency(p.amount)}
-                    </td>
-                    <td className="py-3 px-4 text-gray-700 dark:text-gray-300 max-w-xs truncate" title={p.notes || ''}>
-                      {p.notes || <span className="text-gray-400">—</span>}
-                    </td>
-                    <td className="py-3 px-4">
+          <table className="responsive-table">
+            <thead>
+              <tr>
+                <th className="text-right">التاريخ</th>
+                <th className="text-right">العميل</th>
+                <th className="text-right">العنبر</th>
+                <th className="text-right">قيمة الخصم</th>
+                <th className="text-right">ملاحظات / السبب</th>
+                <th className="w-28"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {discounts.map((p) => (
+                <tr
+                  key={p.id}
+                  className="hover:bg-amber-500/[0.02] dark:hover:bg-amber-500/[0.04]"
+                >
+                  <td>{formatDate(p.payment_date)}</td>
+                  <td className="font-medium">
+                    {p.client_id ? (
                       <Link
-                        to={`/payments/${p.id}`}
-                        className="inline-flex items-center gap-1 text-primary-600 dark:text-primary-400 hover:underline font-medium text-sm"
+                        to={`/clients/${p.client_id}`}
+                        className="text-primary-600 dark:text-primary-400 hover:underline"
                       >
-                        عرض التفاصيل
-                        <ArrowLeft className="w-4 h-4" />
+                        {p.client_name ?? `#${p.client_id}`}
                       </Link>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                    ) : (
+                      <span className="text-gray-400">—</span>
+                    )}
+                  </td>
+                  <td className="font-medium">
+                    {p.barn_id != null ? (
+                      <Link
+                        to={`/barns/${p.barn_id}`}
+                        className="text-primary-600 dark:text-primary-400 hover:underline"
+                      >
+                        {p.barn_name ?? `#${p.barn_id}`}
+                      </Link>
+                    ) : (
+                      <span className="text-gray-500 bg-gray-100 dark:bg-gray-800 px-2 py-0.5 rounded text-xs font-normal">عام</span>
+                    )}
+                  </td>
+                  <td className="font-bold text-red-600 dark:text-red-400">
+                    {formatCurrency(p.amount)}
+                  </td>
+                  <td className="text-gray-700 dark:text-gray-300 max-w-xs truncate" title={p.notes || ''}>
+                    {p.notes || <span className="text-gray-400">—</span>}
+                  </td>
+                  <td className="text-left">
+                    <Link
+                      to={`/payments/${p.id}`}
+                      className="inline-flex items-center gap-1 text-primary-600 dark:text-primary-400 hover:underline font-medium"
+                    >
+                      عرض التفاصيل
+                      <ArrowLeft className="w-4 h-4" />
+                    </Link>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         )}
       </div>
     </div>

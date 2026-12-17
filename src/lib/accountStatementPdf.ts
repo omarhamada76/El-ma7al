@@ -55,6 +55,12 @@ function pdfCellLineTotal(item: { quantity: number; total_price?: number }): str
 }
 
 function typeBadgeHtml(row: AccountStatementRow): string {
+  if (row.type === 'return') {
+    return `<span style="${BADGE_BASE}background:#0369a1;color:#fff;">مرتجع</span>`
+  }
+  if (row.type === 'debt_reallocation_in' || row.type === 'debt_reallocation_out') {
+    return `<span style="${BADGE_BASE}background:#7c3aed;color:#fff;">${row.type === 'debt_reallocation_in' ? 'إحلال وارد' : 'إحلال صادر'}</span>`
+  }
   if (row.type === 'invoice') {
     return `<span style="${BADGE_INV}">فاتورة</span>`
   }
@@ -119,7 +125,7 @@ function statementRowsHtml(row: AccountStatementRow, rowIndex: number, showBarn:
     <td style="${tdBase(topMov)}vertical-align:top;">${qtyStack}</td>
     <td style="${tdBase(topMov)}vertical-align:top;">${unitStack}</td>
     <td style="${tdBase(topMov)}vertical-align:top;">${totalStack}</td>
-    <td style="${tdBase(topMov)}vertical-align:middle;text-align:center;color:${amtColor};font-weight:600;white-space:nowrap;">${formatCurrency(row.amount)}</td>
+    <td style="${tdBase(topMov)}vertical-align:middle;text-align:center;color:${amtColor};font-weight:600;white-space:nowrap;">${formatCurrency(row.amount, 4)}</td>
     <td style="${tdBase(topMov)}vertical-align:top;color:${rbColor};font-weight:600;">${formatStatementRunningBalanceText(row.running_balance)}</td>
   </tr>`
   }
@@ -136,8 +142,8 @@ function statementRowsHtml(row: AccountStatementRow, rowIndex: number, showBarn:
     <td style="${tdBase(topMov)}">${desc}</td>
     <td style="${tdBase(topMov)}">${pdfCellQty(row.quantity)}</td>
     <td style="${tdBase(topMov)}">${pdfCellUnitPrice(row.unit_price)}</td>
-    <td style="${tdBase(topMov)}color:${amtColor};font-weight:600;">${formatCurrency(row.amount)}</td>
-    <td style="${tdBase(topMov)}color:${amtColor};font-weight:600;">${formatCurrency(row.amount)}</td>
+    <td style="${tdBase(topMov)}color:${amtColor};font-weight:600;">${formatCurrency(row.amount, 4)}</td>
+    <td style="${tdBase(topMov)}color:${amtColor};font-weight:600;">${formatCurrency(row.amount, 4)}</td>
     <td style="${tdBase(topMov)}color:${rbColor};font-weight:600;">${formatStatementRunningBalanceText(row.running_balance)}</td>
   </tr>`
   }
@@ -146,8 +152,10 @@ function statementRowsHtml(row: AccountStatementRow, rowIndex: number, showBarn:
     row.payment_method === 'deferred' || row.payment_method === 'آجل' || row.payment_method === 'credit'
       ? 'آجل'
       : 'سداد'
-  const paymentDesc = `<div style="line-height:1.35;">
-    <div style="font-size:12px;color:#111827;">${payLabel} ${formatCurrency(row.amount)}</div>
+  const movementDesc = row.type === 'return' || row.type === 'debt_reallocation_in' || row.type === 'debt_reallocation_out'
+    ? `<div style="font-size:12px;line-height:1.35;">${escapeHtml(row.description)}</div>`
+    : `<div style="line-height:1.35;">
+    <div style="font-size:12px;color:#111827;">${payLabel} ${formatCurrency(row.amount, 4)}</div>
     <div style="font-size:10px;color:#6b7280;margin-top:2px;">${escapeHtml(formatStatementPaymentMethod(row.payment_method))}</div>
     ${row.payment_method === 'deferred' && row.settled_at ? '<div style="font-size:10px;color:#059669;margin-top:2px;">(مُسدَّد)</div>' : ''}
   </div>`
@@ -156,10 +164,10 @@ function statementRowsHtml(row: AccountStatementRow, rowIndex: number, showBarn:
     <td style="${tdBase(topMov)}white-space:nowrap;">${formatStatementDate(row.date)}</td>
     <td style="${tdBase(topMov)}">${typeBadge}</td>
     ${showBarn ? `<td style="${tdBase(topMov)}white-space:nowrap;color:#4b5563;">${escapeHtml(row.barn_name || '—')}</td>` : ''}
-    <td style="${tdBase(topMov)}">${paymentDesc}</td>
+    <td style="${tdBase(topMov)}">${movementDesc}</td>
     <td style="${tdBase(topMov)}">${pdfCellQty(row.quantity)}</td>
     <td style="${tdBase(topMov)}">${pdfCellUnitPrice(row.unit_price)}</td>
-    <td style="${tdBase(topMov)}color:${amtColor};font-weight:600;">${formatCurrency(row.amount)}</td>
+    <td style="${tdBase(topMov)}color:${amtColor};font-weight:600;">${formatCurrency(row.type === 'return' && row.direction === 'credit' ? -row.amount : row.amount, 4)}</td>
     <td style="${tdBase(topMov)}color:#6b7280;">—</td>
     <td style="${tdBase(topMov)}color:${rbColor};font-weight:600;">${formatStatementRunningBalanceText(row.running_balance)}</td>
   </tr>`
@@ -193,11 +201,11 @@ function buildStatementHtml(
       </tr>
       <tr>
         <td style="padding:4px 0;color:#555;">الحساب السابق</td>
-        <td style="padding:4px 0;font-weight:700;">${formatCurrency(statement.opening_balance)}</td>
+        <td style="padding:4px 0;font-weight:700;">${formatCurrency(statement.opening_balance, 4)}</td>
       </tr>
       <tr>
         <td style="padding:4px 0;color:#555;">الرصيد الحالي</td>
-        <td style="padding:4px 0;font-weight:700;">${formatCurrency(statement.closing_balance)}</td>
+        <td style="padding:4px 0;font-weight:700;">${formatCurrency(statement.closing_balance, 4)}</td>
       </tr>
     </table>
     <table style="width:100%;border-collapse:collapse;font-size:11px;">

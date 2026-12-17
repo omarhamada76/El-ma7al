@@ -255,11 +255,19 @@ export default function InvoiceNew() {
     },
   })
 
-  const { data: barns = [] } = useQuery({
+  const { data: clientBarns, isError: barnsError } = useQuery({
     queryKey: ['client', clientId, 'barns'],
     queryFn: () => getClientBarns(clientId),
     enabled: !!clientId,
   })
+
+  const barns = (clientBarns ?? []).filter((barn) => isEdit || !barn.archived_at)
+
+  useEffect(() => {
+    if (!isEdit && clientBarns?.some((barn) => String(barn.id) === barnId && barn.archived_at)) {
+      setBarnId('')
+    }
+  }, [barnId, clientBarns, isEdit])
 
   const { data: warehouses = [] } = useQuery({
     queryKey: ['warehouses'],
@@ -1348,6 +1356,10 @@ export default function InvoiceNew() {
       setError('اختر المخزن')
       return
     }
+    if (!isEdit && clientId && !clientBarns) {
+      setError(barnsError ? 'تعذر تحميل عنابر العميل' : 'جارٍ تحميل عنابر العميل')
+      return
+    }
     if (barns.length > 0 && !barnId) {
       setError('اختر العنبر (لدى هذا العميل عنابر مسجّلة)')
       return
@@ -2057,7 +2069,7 @@ export default function InvoiceNew() {
                                       <Package className="w-5 h-5 text-gray-400 dark:text-gray-600" />
                                     </div>
                                   <div className="min-w-0 flex-1">
-                                    <p className="font-bold text-gray-900 dark:text-gray-100 truncate" title={product.name}>{product.name}</p>
+                                    <p className="text-sm sm:text-base font-bold text-gray-900 dark:text-gray-100 truncate" title={product.name}>{product.name}</p>
                                     <p className="text-[10px] text-gray-500 font-mono">#{product.id}</p>
                                     {nearest && nearest.expiry_date !== '9999-12-31' && (
                                       <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-0.5">
@@ -2232,7 +2244,7 @@ export default function InvoiceNew() {
                                     <span className="inline-block text-[10px] bg-primary-100 text-primary-700 px-1.5 py-0.5 rounded font-bold">منتج بالوزن (كجم)</span>
                                   )}
                                   <p
-                                    className="text-xs sm:text-sm font-medium text-gray-900 dark:text-gray-100 leading-snug text-right break-words [overflow-wrap:anywhere]"
+                                    className="text-sm sm:text-base font-bold text-gray-900 dark:text-gray-100 leading-snug text-right break-words [overflow-wrap:anywhere]"
                                     title={row.product_name}
                                   >
                                     {row.product_name}
@@ -2462,7 +2474,7 @@ export default function InvoiceNew() {
                                   {isBulkProduct && (
                                     <span className="inline-block text-[10px] bg-primary-100 text-primary-700 px-1.5 py-0.5 rounded font-bold mb-1">منتج بالوزن</span>
                                   )}
-                                  <p className="text-sm font-bold text-gray-900 dark:text-gray-100 leading-tight">
+                                  <p className="text-base font-bold text-gray-900 dark:text-gray-100 leading-tight">
                                     {row.product_name}
                                   </p>
                                   {(row.bag_id || row.batch_id) && (

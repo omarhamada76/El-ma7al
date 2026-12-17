@@ -1,4 +1,6 @@
-@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;500;600;700;800&family=Outfit:wght@300;400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@300;400;500;600;700&family=Outfit:wght@300;400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Dancing+Script:wght@600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Great+Vibes&display=swap');
 
 @tailwind base;
 @tailwind components;
@@ -6,12 +8,46 @@
 
 :root {
   --sidebar-width: 16rem;
-  --font-sans: 'Cairo', 'Outfit', system-ui, -apple-system, sans-serif;
+  --font-sans: 'IBM Plex Sans Arabic', 'Outfit', system-ui, -apple-system, sans-serif;
+
+  /* Premium Light Mode Palette */
+  --bg-canvas: #f8fafc;
+  --bg-surface: #ffffff;
+  --bg-surface-hover: #f1f5f9;
+  --bg-surface-active: #e2e8f0;
+  --border-color: rgba(226, 232, 240, 0.8);
+  --border-muted: rgba(241, 245, 249, 0.6);
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-tertiary: #94a3b8;
+}
+
+.dark {
+  /* Premium Dark Mode Palette (Slate-zinc hybrid) */
+  --bg-canvas: #09090b;
+  --bg-surface: #121215;
+  --bg-surface-hover: #1b1b1f;
+  --bg-surface-active: #242429;
+  --border-color: rgba(63, 63, 70, 0.35);
+  --border-muted: rgba(63, 63, 70, 0.15);
+  --text-primary: #f4f4f5;
+  --text-secondary: #a1a1aa;
+  --text-tertiary: #71717a;
 }
 
 body {
   font-family: var(--font-sans);
-  @apply bg-gray-50 dark:bg-zinc-950 text-gray-900 dark:text-zinc-100 antialiased;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  @apply antialiased;
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+.dark body {
+  background-image: 
+    radial-gradient(circle at 95% 5%, rgba(14, 165, 233, 0.045) 0%, transparent 45%),
+    radial-gradient(circle at 5% 95%, rgba(99, 102, 241, 0.035) 0%, transparent 45%);
+  background-attachment: fixed;
 }
 
 /* Glassmorphism Styles */
@@ -22,8 +58,11 @@ body {
   border-left: 1px solid rgba(229, 231, 235, 0.5);
 }
 .dark .glass-sidebar {
-  background: rgba(9, 9, 11, 0.8) !important;
-  border-left: 1px solid rgba(255, 255, 255, 0.03) !important;
+  background: rgba(18, 18, 21, 0.75) !important;
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border-left: 1px solid rgba(255, 255, 255, 0.05) !important;
+  box-shadow: -4px 0 30px rgba(0, 0, 0, 0.2) !important;
 }
 
 .glass-card {
@@ -34,8 +73,11 @@ body {
   @apply shadow-sm transition-all duration-300;
 }
 .dark .glass-card {
-  background: rgba(24, 24, 27, 0.65) !important;
-  border: 1px solid rgba(255, 255, 255, 0.04) !important;
+  background: rgba(18, 18, 21, 0.6) !important;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.05) !important;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.03) !important;
 }
 
 .glass-modal {
@@ -45,8 +87,11 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.2);
 }
 .dark .glass-modal {
-  background: rgba(24, 24, 27, 0.85) !important;
-  border: 1px solid rgba(255, 255, 255, 0.06) !important;
+  background: rgba(18, 18, 22, 0.85) !important;
+  backdrop-filter: blur(28px);
+  -webkit-backdrop-filter: blur(28px);
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.05) !important;
 }
 
 /* Premium Animations & Keyframes */
@@ -135,7 +180,7 @@ body {
 }
 
 .responsive-table th {
-  @apply bg-gray-50/80 dark:bg-gray-700/50 py-3.5 px-4 text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider border-b border-gray-200 dark:border-gray-700 whitespace-nowrap;
+  @apply bg-gray-50/80 dark:bg-gray-700/50 py-3.5 px-4 text-xs font-bold text-gray-600 dark:text-gray-200 uppercase tracking-wider border-b border-gray-200 dark:border-gray-700 whitespace-nowrap;
 }
 
 .responsive-table td {
@@ -228,61 +273,78 @@ body {
 }
 
 /* Dark Mode Premium Color Overrides (Mapping Gray to zinc/slate) */
-.dark .bg-white {
-  background-color: rgb(24, 24, 27) !important;
-}
-.dark .bg-gray-50 {
-  background-color: rgb(9, 9, 11) !important;
-}
-.dark .bg-gray-100 {
-  background-color: rgb(24, 24, 27) !important;
-}
-.dark .bg-gray-200 {
-  background-color: rgb(39, 39, 42) !important;
-}
-.dark .bg-gray-800 {
-  background-color: rgb(24, 24, 27) !important;
-}
-.dark .bg-gray-900 {
-  background-color: rgb(9, 9, 11) !important;
-}
-.dark .border-gray-100 {
-  border-color: rgba(63, 63, 70, 0.2) !important;
-}
-.dark .border-gray-200 {
-  border-color: rgba(63, 63, 70, 0.3) !important;
-}
-.dark .border-gray-300 {
-  border-color: rgba(63, 63, 70, 0.5) !important;
-}
-.dark .border-gray-600 {
-  border-color: rgba(63, 63, 70, 0.4) !important;
-}
-.dark .border-gray-700 {
-  border-color: rgba(63, 63, 70, 0.3) !important;
-}
+@layer base {
+  .dark .bg-white {
+    background-color: var(--bg-surface);
+  }
+  .dark .bg-gray-50 {
+    background-color: var(--bg-canvas);
+  }
+  .dark .bg-gray-100 {
+    background-color: var(--bg-surface-hover);
+  }
+  .dark .bg-gray-200 {
+    background-color: var(--bg-surface-active);
+  }
+  .dark .bg-gray-300 {
+    background-color: var(--bg-surface-active);
+  }
+  .dark .bg-gray-800 {
+    background-color: var(--bg-surface);
+  }
+  .dark .bg-gray-900 {
+    background-color: var(--bg-canvas);
+  }
+  
+  /* Target the main layout canvas to apply ambient glow radial gradients */
+  .dark .h-dvh.bg-gray-50,
+  .dark .h-dvh.bg-gray-900 {
+    background-color: var(--bg-canvas);
+    background-image: 
+      radial-gradient(circle at 95% 5%, rgba(14, 165, 233, 0.055) 0%, transparent 45%),
+      radial-gradient(circle at 5% 95%, rgba(99, 102, 241, 0.045) 0%, transparent 45%);
+    background-attachment: fixed;
+  }
 
-/* Dark Mode Text Contrast Corrections */
-.dark .text-gray-900 {
-  color: rgb(244, 244, 245) !important;
-}
-.dark .text-gray-800 {
-  color: rgb(228, 228, 231) !important;
-}
-.dark .text-gray-700 {
-  color: rgb(212, 212, 216) !important;
-}
-.dark .text-gray-600 {
-  color: rgb(161, 161, 170) !important;
-}
-.dark .text-gray-500 {
-  color: rgb(161, 161, 170) !important;
-}
-.dark .text-gray-400 {
-  color: rgb(113, 113, 122) !important;
-}
-.dark .text-gray-300 {
-  color: rgb(82, 82, 91) !important;
+  /* Borders */
+  .dark .border-gray-100 {
+    border-color: var(--border-muted);
+  }
+  .dark .border-gray-200 {
+    border-color: var(--border-color);
+  }
+  .dark .border-gray-300 {
+    border-color: rgba(63, 63, 70, 0.5);
+  }
+  .dark .border-gray-600 {
+    border-color: rgba(63, 63, 70, 0.4);
+  }
+  .dark .border-gray-700 {
+    border-color: var(--border-color);
+  }
+
+  /* Dark Mode Text Contrast Corrections */
+  .dark .text-gray-900 {
+    color: var(--text-primary);
+  }
+  .dark .text-gray-800 {
+    color: var(--text-primary);
+  }
+  .dark .text-gray-700 {
+    color: var(--text-secondary);
+  }
+  .dark .text-gray-600 {
+    color: var(--text-secondary);
+  }
+  .dark .text-gray-500 {
+    color: var(--text-tertiary);
+  }
+  .dark .text-gray-400 {
+    color: var(--text-tertiary);
+  }
+  .dark .text-gray-300 {
+    color: rgba(161, 161, 170, 0.5);
+  }
 }
 
 /* Global Form Controls in Dark Mode */
@@ -292,23 +354,54 @@ body {
 .dark input[type="email"],
 .dark input[type="month"],
 .dark input[type="date"],
+.dark input[type="search"],
+.dark input[type="tel"],
+.dark input[type="url"],
+.dark input:not([type]),
 .dark select,
 .dark textarea {
-  background-color: rgba(24, 24, 27, 0.6) !important;
-  border-color: rgba(63, 63, 70, 0.4) !important;
-  color: rgb(244, 244, 245) !important;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2);
+  background-color: rgba(18, 18, 20, 0.7) !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+  color: #f4f4f5 !important;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
 .dark input[type="text"]::placeholder,
 .dark input[type="number"]::placeholder,
+.dark input[type="search"]::placeholder,
 .dark textarea::placeholder {
-  color: rgb(113, 113, 122) !important;
+  color: #71717a !important;
 }
 .dark input:focus,
 .dark select:focus,
 .dark textarea:focus {
-  border-color: rgb(14, 165, 233) !important;
-  box-shadow: 0 0 0 2px rgba(14, 165, 233, 0.2) !important;
+  border-color: #0ea5e9 !important;
+  box-shadow: 0 0 0 2px rgba(14, 165, 233, 0.2), 0 0 12px rgba(14, 165, 233, 0.15) !important;
+  background-color: rgba(18, 18, 20, 0.9) !important;
+}
+
+.dark input[type="checkbox"],
+.dark input[type="radio"] {
+  accent-color: #0ea5e9;
+  background-color: rgba(18, 18, 20, 0.8) !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+}
+
+/* Sidebar Active / Hover animations in Dark Mode */
+.dark aside nav a.active {
+  box-shadow: inset -4px 0 12px rgba(14, 165, 233, 0.05), 0 0 15px rgba(14, 165, 233, 0.05);
+}
+
+/* Card Hover glow reflections */
+.dark .card-hover:hover,
+.dark .hover\:-translate-y-1:hover {
+  border-color: rgba(14, 165, 233, 0.3) !important;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3), 0 0 20px rgba(14, 165, 233, 0.04) !important;
+}
+
+/* Table Hover enhancements in Dark Mode */
+.dark .responsive-table tr:hover td {
+  background-color: rgba(14, 165, 233, 0.04) !important;
 }
 
 /* Premium Webkit Scrollbars for Dark Mode */
@@ -320,9 +413,234 @@ body {
   background: transparent;
 }
 .dark ::-webkit-scrollbar-thumb {
-  background: rgba(63, 63, 70, 0.5);
+  background: rgba(255, 255, 255, 0.12);
   border-radius: 9999px;
 }
 .dark ::-webkit-scrollbar-thumb:hover {
-  background: rgba(82, 82, 91, 0.7);
+  background: rgba(255, 255, 255, 0.22);
 }
+
+/* Logo fix for dark mode (makes the white square background transparent and keeps the logo colors crisp) */
+.dark img[src="/logo2.png"] {
+  filter: invert(1) hue-rotate(180deg) brightness(1.15) contrast(1.05);
+  mix-blend-mode: screen;
+}
+
+/* Apple-style Welcome Screen Animations */
+.font-dancing {
+  font-family: 'Dancing Script', cursive;
+}
+
+.font-signature {
+  font-family: 'Great Vibes', cursive;
+}
+
+.bg-dot-pattern {
+  background-image: radial-gradient(rgba(0, 0, 0, 0.04) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+.dark .bg-dot-pattern {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.02) 1px, transparent 1px);
+}
+
+@keyframes ambient-drift-slow {
+  0%, 100% {
+    transform: translate(0, 0) scale(1) rotate(0deg);
+  }
+  33% {
+    transform: translate(60px, -80px) scale(1.2) rotate(120deg);
+  }
+  66% {
+    transform: translate(-40px, 40px) scale(0.85) rotate(240deg);
+  }
+}
+
+@keyframes ambient-drift-slow-delayed {
+  0%, 100% {
+    transform: translate(0, 0) scale(1) rotate(360deg);
+  }
+  33% {
+    transform: translate(-70px, 60px) scale(0.8) rotate(240deg);
+  }
+  66% {
+    transform: translate(40px, -40px) scale(1.15) rotate(120deg);
+  }
+}
+
+@keyframes apple-greeting-anim {
+  0% {
+    opacity: 0;
+    filter: blur(18px);
+    transform: scale(0.88);
+  }
+  18% {
+    opacity: 1;
+    filter: blur(0);
+    transform: scale(1);
+  }
+  82% {
+    opacity: 1;
+    filter: blur(0);
+    transform: scale(1.02);
+  }
+  100% {
+    opacity: 0;
+    filter: blur(18px);
+    transform: scale(1.06);
+  }
+}
+
+.animate-ambient-drift-1 {
+  animation: ambient-drift-slow 20s infinite ease-in-out;
+}
+
+.animate-ambient-drift-2 {
+  animation: ambient-drift-slow-delayed 20s infinite ease-in-out;
+}
+
+.animate-apple-greeting {
+  animation: apple-greeting-anim 0.95s cubic-bezier(0.25, 1, 0.5, 1) forwards;
+}
+
+@keyframes apple-slide-up-fade {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+    filter: blur(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+.animate-apple-cascade-1 {
+  animation: apple-slide-up-fade 1.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-apple-cascade-2 {
+  animation: apple-slide-up-fade 1.2s cubic-bezier(0.16, 1, 0.3, 1) 0.12s forwards;
+  opacity: 0;
+}
+
+.animate-apple-cascade-3 {
+  animation: apple-slide-up-fade 1.2s cubic-bezier(0.16, 1, 0.3, 1) 0.24s forwards;
+  opacity: 0;
+}
+
+.animate-apple-cascade-4 {
+  animation: apple-slide-up-fade 1.2s cubic-bezier(0.16, 1, 0.3, 1) 0.36s forwards;
+  opacity: 0;
+}
+
+.bg-radial-glow-cyan {
+  background: radial-gradient(circle, rgba(6, 182, 212, 0.16) 0%, transparent 70%);
+}
+
+.bg-radial-glow-indigo {
+  background: radial-gradient(circle, rgba(99, 102, 241, 0.14) 0%, transparent 70%);
+}
+
+.bg-radial-glow-rose {
+  background: radial-gradient(circle, rgba(244, 63, 94, 0.1) 0%, transparent 70%);
+}
+
+/* Shimmer sweep animation for get-started button */
+@keyframes shimmer {
+  0% {
+    left: -75%;
+  }
+  100% {
+    left: 125%;
+  }
+}
+.animate-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+.animate-shimmer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -75%;
+  width: 50%;
+  height: 100%;
+  background: linear-gradient(
+    to right,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.25) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  transform: skewX(-25deg);
+  animation: shimmer 4s infinite linear;
+}
+
+/* Soft glowing text shadows */
+.text-glow {
+  text-shadow: 0 2px 20px rgba(0, 0, 0, 0.05);
+}
+.dark .text-glow {
+  text-shadow: 0 2px 25px rgba(255, 255, 255, 0.12);
+}
+
+/* Invert calendar picker icon in dark mode for date inputs */
+.dark input[type="date"]::-webkit-calendar-picker-indicator {
+  filter: invert(1) brightness(0.95);
+  cursor: pointer;
+  border-radius: 4px;
+  transition: opacity 0.2s;
+}
+.dark input[type="date"]::-webkit-calendar-picker-indicator:hover {
+  opacity: 0.8;
+}
+
+/* Printable Report Styles */
+@media print {
+  body.printing-report {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  
+  body.printing-report * {
+    visibility: hidden;
+  }
+  
+  body.printing-report .printable-report,
+  body.printing-report .printable-report * {
+    visibility: visible;
+  }
+  
+  body.printing-report .printable-report {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    background: #ffffff !important;
+    color: #000000 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+  
+  body.printing-report .no-print,
+  body.printing-report button,
+  body.printing-report input,
+  body.printing-report select,
+  body.printing-report aside,
+  body.printing-report header {
+    display: none !important;
+  }
+}
+
+.print-only {
+  display: none !important;
+}
+@media print {
+  body.printing-report .print-only {
+    display: block !important;
+  }
+}
+
+

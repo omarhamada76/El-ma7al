@@ -1,10 +1,11 @@
 import { useParams, Link, useNavigate } from 'react-router-dom'
-import { useState } from 'react'
+import { useState, useMemo } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight, ArrowLeft, FileSpreadsheet, Pencil, Trash2 } from 'lucide-react'
+import { ArrowRight, ArrowLeft, FileSpreadsheet, Pencil, Trash2, RotateCcw } from 'lucide-react'
 import { getBarn, updateBarn, deleteBarn, getBarnBalance } from '@/api/barns'
-import { getBarnBillingCycles, startBarnBillingCycle, endBarnBillingCycle } from '@/api/barnBillingCycles'
+import { getBarnBillingCycles, startBarnBillingCycle, endBarnBillingCycle, closeAndStartBarnBillingCycle } from '@/api/barnBillingCycles'
 import AddBarnModal from '@/components/AddBarnModal'
+import BarnDebtReallocationModal from '@/components/BarnDebtReallocationModal'
 import { getPayments } from '@/api/payments'
 import { formatCurrency, localISODate, formatDate } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth'
@@ -19,6 +20,9 @@ export default function BarnDetail() {
   const [cycleEndDate, setCycleEndDate] = useState(() => localISODate())
   const [cycleNotice, setCycleNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
   const [editOpen, setEditOpen] = useState(false)
+  const [reallocationOpen, setReallocationOpen] = useState(false)
+  const [reallocationNotice, setReallocationNotice] = useState('')
+  const [cyclesHistoryOpen, setCyclesHistoryOpen] = useState(false)
 
   // Period / Cycle Filter States
   const [filterMode, setFilterMode] = useState<'all' | 'custom' | 'cycle'>('all')
@@ -112,6 +116,26 @@ export default function BarnDetail() {
     },
   })
 
+  const closeAndStartMutation = useMutation({
+    mutationFn: () => closeAndStartBarnBillingCycle(id!, { ended_at: cycleEndDate, new_started_at: cycleEndDate }),
+    onSuccess: () => {
+      setCycleNotice({ type: 'success', text: 'تم إغلاق الدورة وبدء دورة جديدة بنجاح.' })
+      queryClient.invalidateQueries({ queryKey: ['barn', id, 'billing-cycles'] })
+      queryClient.invalidateQueries({ queryKey: ['barn', id] })
+    },
+    onError: (e: Error) => {
+      setCycleNotice({ type: 'error', text: e.message || 'تعذر إغلاق وبدء الدورة' })
+    },
+  })
+
+  // Calculate cycle age for long-cycle warning
+  const cycleAgeDays = useMemo(() => {
+    if (!openCycle) return 0
+    const start = new Date(openCycle.started_at)
+    const now = new Date()
+    return Math.floor((now.getTime() - start.getTime()) / (1000 * 60 * 60 * 24))
+  }, [openCycle])
+
   const { data: discountsData, isLoading: isDiscountsLoading } = useQuery({
     queryKey: ['barn', id, 'discounts'],
     queryFn: () => getPayments({ barn_id: Number(id), payment_method: 'discount', limit: 20 }),
@@ -143,34 +167,44 @@ export default function BarnDetail() {
         <h1 className="text-2xl font-bold">{barn.name}</h1>
         <div className="flex flex-wrap gap-2">
           {showFinancials && (
-            <Link
-              to={`/barns/${id}/account-statement`}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700 font-medium text-sm"
-            >
-              <FileSpreadsheet className="w-4 h-4" />
-              كشف حساب العنبر
-            </Link>
+            <>
+              <Link
+                to={`/barns/${id}/account-statement`}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700 font-medium text-sm"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                كشف حساب العنبر
+              </Link>
+              <button type="button" onClick={() => setReallocationOpen(true)} className="px-4 py-2 rounded-lg bg-primary-600 text-white font-medium text-sm">
+                إحلال العنبر
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditOpen(true)}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700 font-medium text-sm"
+              >
+                <Pencil className="w-4 h-4" />
+                تعديل
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteBarn}
+                disabled={deleteBarnMutation.isPending}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 font-medium text-sm disabled:opacity-50"
+              >
+                <Trash2 className="w-4 h-4" />
+                حذف
+              </button>
+            </>
           )}
-          <button
-            type="button"
-            onClick={() => setEditOpen(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700 font-medium text-sm"
-          >
-            <Pencil className="w-4 h-4" />
-            تعديل
-          </button>
-          <button
-            type="button"
-            onClick={handleDeleteBarn}
-            disabled={deleteBarnMutation.isPending}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 font-medium text-sm disabled:opacity-50"
-          >
-            <Trash2 className="w-4 h-4" />
-            حذف
-          </button>
         </div>
       </div>
       
+      {reallocationNotice && <p role="status" className="p-3 rounded-lg bg-emerald-50 text-emerald-700">{reallocationNotice}</p>}
+      {showFinancials && reallocationOpen && <BarnDebtReallocationModal barn={barn} onClose={() => setReallocationOpen(false)} onSaved={operationId => {
+        setReallocationOpen(false)
+        setReallocationNotice(`تم إحلال مديونية العنبر بنجاح — عملية #${operationId}.`)
+      }} />}
       <AddBarnModal
         open={editOpen}
         onClose={() => setEditOpen(false)}
@@ -188,7 +222,7 @@ export default function BarnDetail() {
       />
 
       {showFinancials && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
           {/* Period & Profit Filter Card */}
           <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 space-y-4">
             <div className="flex items-center justify-between">
@@ -300,12 +334,40 @@ export default function BarnDetail() {
             {openCycle ? (
               <div className="space-y-3">
                 <div className="text-sm">
-                  <span className="font-medium text-emerald-700 dark:text-emerald-300">دورة مفتوحة</span>
-                  <span className="mx-2">من {openCycle.started_at.slice(0, 10)}</span>
-                  <span className="text-gray-500 block mt-1 font-semibold">
-                    رصيد افتتاحي: {formatCurrency(openCycle.carry_in)}
-                  </span>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                      دورة مفتوحة
+                    </span>
+                    <span className="text-gray-500 text-xs">من {openCycle.started_at.slice(0, 10)}</span>
+                    <span className="text-gray-400 text-xs">({cycleAgeDays} يوم)</span>
+                  </div>
                 </div>
+
+                {/* Financial Summary */}
+                {balanceData && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <div className="p-2 rounded-lg bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 text-center">
+                      <div className="text-[10px] text-gray-500 mb-0.5">رصيد افتتاحي</div>
+                      <div className="text-sm font-bold text-gray-800 dark:text-gray-200">{formatCurrency(openCycle.carry_in)}</div>
+                    </div>
+                    <div className="p-2 rounded-lg bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 text-center">
+                      <div className="text-[10px] text-gray-500 mb-0.5">إجمالي الفواتير</div>
+                      <div className="text-sm font-bold text-red-600 dark:text-red-400">{formatCurrency(balanceData.total_account ?? 0)}</div>
+                    </div>
+                    <div className="p-2 rounded-lg bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 text-center">
+                      <div className="text-[10px] text-gray-500 mb-0.5">إجمالي المدفوعات</div>
+                      <div className="text-sm font-bold text-emerald-600 dark:text-emerald-400">{formatCurrency(balanceData.total_paid ?? 0)}</div>
+                    </div>
+                    <div className="p-2 rounded-lg bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 text-center">
+                      <div className="text-[10px] text-gray-500 mb-0.5">الرصيد الحالي</div>
+                      <div className={`text-sm font-bold ${(balanceData.balance ?? 0) > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                        {formatCurrency(balanceData.balance ?? 0)}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex flex-wrap gap-2 items-end">
                   <div className="flex-1 min-w-[120px]">
                     <label className="block text-xs text-gray-500 mb-1">تاريخ إغلاق الدورة</label>
@@ -326,6 +388,20 @@ export default function BarnDetail() {
                     className="px-3 py-2 rounded-lg border border-amber-600 text-amber-800 dark:text-amber-200 hover:bg-amber-50 dark:hover:bg-amber-900/30 text-xs font-semibold disabled:opacity-50"
                   >
                     {endCycleMutation.isPending ? 'جاري…' : 'إنهاء الدورة'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={closeAndStartMutation.isPending}
+                    onClick={() => {
+                      setCycleNotice(null)
+                      if (window.confirm('سيتم إغلاق الدورة الحالية وبدء دورة جديدة بالرصيد الختامي. متابعة؟')) {
+                        closeAndStartMutation.mutate()
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 text-xs font-semibold disabled:opacity-50"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    {closeAndStartMutation.isPending ? 'جاري…' : 'إغلاق وبدء جديدة'}
                   </button>
                   <Link
                     to={`/barns/${id}/account-statement?cycleId=${openCycle.id}`}
@@ -360,8 +436,16 @@ export default function BarnDetail() {
               </div>
             )}
             {billingCycles.length > 0 && (
-              <details className="mt-3 text-sm">
-                <summary className="cursor-pointer text-primary-600 dark:text-primary-400 font-medium">سجل الدورات السابقة ({billingCycles.length})</summary>
+              <details
+                className="mt-3 text-sm"
+                onToggle={(e) => setCyclesHistoryOpen((e.target as HTMLDetailsElement).open)}
+              >
+                <summary className="cursor-pointer text-primary-600 dark:text-primary-400 font-medium list-none [&::-webkit-details-marker]:hidden flex items-center gap-1.5 select-none w-fit">
+                  <span>سجل الدورات السابقة ({billingCycles.length})</span>
+                  <span className="text-[10px] transition-transform duration-200">
+                    {cyclesHistoryOpen ? '▼' : '◀'}
+                  </span>
+                </summary>
                 <ul className="mt-2 space-y-1 text-gray-600 dark:text-gray-400 max-h-24 overflow-y-auto divide-y divide-gray-100 dark:divide-gray-800">
                   {billingCycles.map((c) => (
                     <li key={c.id} className="py-1 flex items-center justify-between flex-wrap gap-1">
@@ -424,7 +508,7 @@ export default function BarnDetail() {
         {showFinancials && (
           <>
             <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-              <p className="text-sm text-gray-500 dark:text-gray-400">الحساب</p>
+              <p className="text-sm text-gray-500 dark:text-gray-400">الحساب (قبل الإحلال)</p>
               <p className="text-xl font-bold mt-1 text-gray-900 dark:text-white">
                 {formatCurrency(balanceData?.total_account ?? barn.total_account ?? 0)}
               </p>
@@ -438,7 +522,7 @@ export default function BarnDetail() {
             <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
               <p className="text-sm text-gray-500 dark:text-gray-400">المديونية</p>
               <p className="text-xl font-bold mt-1 text-red-600 dark:text-red-400">
-                {formatCurrency(balanceData?.balance ?? barn.balance ?? 0)}
+                {formatCurrency(balanceData?.balance ?? barn.balance ?? 0, 4)}
               </p>
             </div>
           </>

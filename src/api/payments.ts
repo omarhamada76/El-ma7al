@@ -18,6 +18,7 @@ export interface PaymentsParams {
   client_id?: number
   barn_id?: number
   payment_method?: string
+  search?: string
   from?: string
   to?: string
 }
@@ -48,4 +49,11 @@ export async function createClientPayment(
 
 export async function cancelPayment(id: string): Promise<void> {
   return api.delete(`/payments/${id}`)
+}
+
+export async function updatePayment(
+  id: string,
+  body: Partial<CreatePaymentBody>
+): Promise<Payment> {
+  return api.patch(`/payments/${id}`, body)
 }

@@ -50,8 +50,15 @@ export default function Users() {
       id: string
       body: Parameters<typeof updateUser>[1]
     }) => updateUser(id, body),
-    onSuccess: () => {
+    onSuccess: (updatedUser) => {
       queryClient.invalidateQueries({ queryKey: ['users'] })
+
+      // If the updated user is the currently logged-in user, sync the store
+      const currentUser = useAuthStore.getState().user
+      if (currentUser && String(currentUser.id) === String(updatedUser.id)) {
+        useAuthStore.getState().setUser(updatedUser)
+      }
+
       setFormOpen(false)
       setEditingUser(null)
       setUserCelebrate({ title: 'تم تحديث المستخدم بنجاح' })

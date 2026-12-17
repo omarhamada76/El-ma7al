@@ -16,14 +16,14 @@ export function localISODate(d: Date = new Date()): string {
   return `${y}-${m}-${day}`
 }
 
-export function formatCurrency(value: number | null | undefined): string {
+export function formatCurrency(value: number | null | undefined, maximumFractionDigits = 0): string {
   const n = Number(value)
-  const safe = Number.isFinite(n) ? Math.round(n) : 0
+  const safe = Number.isFinite(n) ? (maximumFractionDigits === 0 ? Math.round(n) : n) : 0
   return new Intl.NumberFormat('ar-EG', {
     ...AR_LATN,
     style: 'decimal',
     minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
+    maximumFractionDigits,
   }).format(safe) + ' ج.م'
 }
 
@@ -63,11 +63,11 @@ export function formatStatementDate(date: string | Date): string {
 export function formatStatementRunningBalanceText(value: number | null | undefined): string {
   const n = Number(value)
   if (!Number.isFinite(n)) return '—'
-  const abs = Math.abs(Math.round(n))
+  const abs = Math.abs(n)
   const num = new Intl.NumberFormat('ar-EG', {
     ...AR_LATN,
     minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
+    maximumFractionDigits: 4,
   }).format(abs)
   if (n < 0) return `${num} ج.م-`
   return `${num} ج.م`

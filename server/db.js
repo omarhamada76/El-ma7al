@@ -7,6 +7,7 @@ import bcrypt from 'bcryptjs'
 import { fileURLToPath } from 'url'
 import { dirname, join } from 'path'
 import { mkdirSync, existsSync, readFileSync, readdirSync } from 'fs'
+import { addReturnsToStatement } from '../supabase/functions/api/statement_returns.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const dataDir = join(__dirname, '..', 'data')
@@ -312,6 +313,7 @@ function rowToBarn(r) {
     id: r.id,
     client_id: r.client_id,
     name: r.name,
+    archived_at: r.archived_at ?? null,
     initial_debt: r.initial_debt ?? 0,
     total_invoices: r.total_invoices ?? 0,
     total_profit: r.total_profit ?? 0,
@@ -346,6 +348,7 @@ function rowToProduct(r) {
   if (r.selling_price_min !== undefined) out.selling_price_min = r.selling_price_min
   if (r.selling_price_max !== undefined) out.selling_price_max = r.selling_price_max
   if (r.batch_total_quantity !== undefined) out.batch_total_quantity = r.batch_total_quantity
+  if (r.report_expiry_date !== undefined) out.report_expiry_date = r.report_expiry_date
   if (r.bulk_bag_count !== undefined) out.bulk_bag_count = r.bulk_bag_count
   if (r.bulk_open_bag_low !== undefined) out.bulk_open_bag_low = !!r.bulk_open_bag_low
   if (r.warehouse_stock !== undefined) out.warehouse_stock = r.warehouse_stock
@@ -648,7 +651,7 @@ export function createBarn(clientId, data) {
 
 export function updateBarn(id, data) {
   const d = getDb()
-  const allowed = ['name', 'initial_debt']
+  const allowed = ['name', 'initial_debt', 'archived_at']
   const updates = []
   const params = []
   for (const k of allowed) {
@@ -1039,28 +1042,18 @@ export function getProducts(search, category, limit = 100, offset = 0, warehouse
   const whOk = warehouseId != null && Number.isInteger(warehouseId)
   const batchAggWarehouseWhere = whOk ? 'WHERE pb.warehouse_id = ?' : ''
 
-  let batchTotalQtySelect;
-  if (expiring) {
-    batchTotalQtySelect = `COALESCE(SUM(
-      CASE WHEN (
-        (pb.expiry_date IS NOT NULL AND pb.expiry_date != '9999-12-31' AND date(pb.expiry_date) >= date('now') AND date(pb.expiry_date) <= date('now', '+90 days'))
-        OR
-        ((pb.expiry_date IS NULL OR pb.expiry_date = '9999-12-31') AND px.expiry_date IS NOT NULL AND date(px.expiry_date) >= date('now') AND date(px.expiry_date) <= date('now', '+90 days'))
-      ) THEN (CASE WHEN pb.unit_type = 'bulk' THEN pb.kg_remaining ELSE pb.quantity END)
-      ELSE 0 END
-    ), 0) AS batch_total_quantity`;
-  } else if (expired) {
-    batchTotalQtySelect = `COALESCE(SUM(
-      CASE WHEN (
-        (pb.expiry_date IS NOT NULL AND pb.expiry_date != '9999-12-31' AND date(pb.expiry_date) < date('now'))
-        OR
-        ((pb.expiry_date IS NULL OR pb.expiry_date = '9999-12-31') AND px.expiry_date IS NOT NULL AND date(px.expiry_date) < date('now'))
-      ) THEN (CASE WHEN pb.unit_type = 'bulk' THEN pb.kg_remaining ELSE pb.quantity END)
-      ELSE 0 END
-    ), 0) AS batch_total_quantity`;
-  } else {
-    batchTotalQtySelect = `COALESCE(SUM(CASE WHEN pb.unit_type = 'bulk' THEN pb.kg_remaining ELSE pb.quantity END), 0) AS batch_total_quantity`;
-  }
+  const effectiveExpiry = `COALESCE(NULLIF(pb.expiry_date, '9999-12-31'), NULLIF(px.expiry_date, '9999-12-31'))`;
+  const expiryDate = `date(${effectiveExpiry})`;
+  const matchesExpiry = (date) => expiring
+    ? `${date} BETWEEN date('now') AND date('now', '+90 days')`
+    : `${date} < date('now')`;
+  const expiryCondition = matchesExpiry(expiryDate);
+  const batchQuantity = "CASE WHEN pb.unit_type = 'bulk' THEN pb.kg_remaining ELSE pb.quantity END";
+  const batchTotalQtySelect = expiring || expired
+    ? `COALESCE(SUM(CASE WHEN ${expiryCondition} THEN (${batchQuantity}) ELSE 0 END), 0) AS batch_total_quantity,
+       MIN(CASE WHEN ${expiryCondition} AND (${batchQuantity}) > 0 THEN ${expiryDate} END) AS report_expiry_date`
+    : `COALESCE(SUM(${batchQuantity}), 0) AS batch_total_quantity,
+       MIN(CASE WHEN (${batchQuantity}) > 0 THEN ${expiryDate} END) AS report_expiry_date`;
 
   let stockSelect;
   let stockSelectParams = []
@@ -1174,6 +1167,7 @@ export function getProducts(search, category, limit = 100, offset = 0, warehouse
   let sql = `SELECT p.*,
     ${stockSelect},
     ba.purchase_price_min, ba.purchase_price_max, ba.selling_price_min, ba.selling_price_max, ba.batch_total_quantity,
+    ${expiring || expired ? `COALESCE(ba.report_expiry_date, CASE WHEN ${matchesExpiry("date(p.expiry_date)")} THEN date(p.expiry_date) END) AS report_expiry_date` : 'ba.report_expiry_date'},
     bgi.bulk_bag_count, bgi.bulk_open_bag_low
     FROM products p
     ${batchAgg}
@@ -2826,6 +2820,9 @@ function applyInvoiceItemSnapshots(d, itemId, it, warehouseId, primaryBatchId, a
 export function createInvoice(data) {
   const d = getDb()
   const run = d.transaction(() => {
+  if (data.barn_id && d.prepare('SELECT archived_at FROM barns WHERE id = ?').get(data.barn_id)?.archived_at) {
+    throw Object.assign(new Error('العنبر مؤرشف. اختر عنبراً نشطاً.'), { status: 409 })
+  }
   const t = now()
   const bulkNotifications = []
   const subtotal = (data.items || []).reduce((a, i) => a + (i.total_price || 0), 0)
@@ -3451,12 +3448,13 @@ function attachInvoiceItems(d, invoices) {
   const ids = invoices.map((i) => i.id)
   const ph = ids.map(() => '?').join(',')
   const items = d
-    .prepare(`SELECT invoice_id, product_name, quantity, total_price FROM invoice_items WHERE invoice_id IN (${ph})`)
+    .prepare(`SELECT id, invoice_id, product_name, quantity, total_price FROM invoice_items WHERE invoice_id IN (${ph})`)
     .all(...ids)
   const byInvoice = new Map()
   for (const it of items) {
     if (!byInvoice.has(it.invoice_id)) byInvoice.set(it.invoice_id, [])
     byInvoice.get(it.invoice_id).push({
+      id: it.id,
       product_name: it.product_name,
       quantity: it.quantity,
       total_price: it.total_price,
@@ -3593,6 +3591,24 @@ function buildAccountStatementRows(baseBalance, invoices, payments) {
   return { rows, closingBalance: runningBalance }
 }
 
+function getStatementReturns(d, { clientId = null, barnId = null }) {
+  return d.prepare(`
+    SELECT r.return_date AS sort_at, substr(r.return_date, 1, 10) AS date,
+           substr(i.created_at, 1, 10) AS invoice_date,
+           r.invoice_id, r.invoice_item_id, r.returned_quantity, ii.product_name, ii.unit_price, b.name AS barn_name,
+           COALESCE((SELECT SUM(line.total_price) FROM invoice_items line WHERE line.invoice_id = i.id), 0)
+             - MAX(COALESCE(i.discount_amount, 0), 0) AS net_subtotal
+    FROM return_transactions r
+    JOIN invoices i ON i.id = r.invoice_id
+    LEFT JOIN invoice_items ii ON ii.id = r.invoice_item_id
+    LEFT JOIN barns b ON b.id = i.barn_id
+    WHERE (@clientId IS NULL OR i.client_id = @clientId)
+      AND (@barnId IS NULL OR i.barn_id = @barnId)
+      AND COALESCE(i.invoice_lifecycle, 'active') != 'cancelled'
+    ORDER BY r.return_date, r.id
+  `).all({ clientId, barnId })
+}
+
 export function getAccountStatementClient(clientId, from, to) {
   const d = getDb()
   const fromD = normalizeStmtDate(from)
@@ -3616,7 +3632,7 @@ export function getAccountStatementClient(clientId, from, to) {
     (beforeInvoices.reduce((a, i) => a + (i.total_amount || 0), 0) ||
       0) -
     (beforePayments.reduce((a, p) => a + (paymentAmountTowardArJs(p) ? p.amount || 0 : 0), 0) || 0)
-  const openingBalance = initialDebt + netBefore
+  const openingBalance = initialDebt + (fromD ? netBefore : 0)
 
   const invoicesInRange = d
     .prepare(
@@ -3643,11 +3659,8 @@ export function getAccountStatementClient(clientId, from, to) {
     paymentsInRange
   )
 
-  return {
-    opening_balance: openingBalance,
-    closing_balance: closingBalance,
-    rows,
-  }
+  const returns = getStatementReturns(d, { clientId, from: fromD, to: toD })
+  return addReturnsToStatement({ opening_balance: openingBalance, closing_balance: closingBalance, rows }, returns, { from: fromD, to: toD })
 }
 
 export function getAccountStatementBarn(barnId, from, to) {
@@ -3672,7 +3685,7 @@ export function getAccountStatementBarn(barnId, from, to) {
     (beforeInvoices.reduce((a, i) => a + (i.total_amount || 0), 0) ||
       0) -
     (beforePayments.reduce((a, p) => a + (paymentAmountTowardArJs(p) ? p.amount || 0 : 0), 0) || 0)
-  const openingBalance = initialDebt + netBefore
+  const openingBalance = initialDebt + (fromD ? netBefore : 0)
 
   const invoicesInRange = d
     .prepare(
@@ -3699,11 +3712,8 @@ export function getAccountStatementBarn(barnId, from, to) {
     paymentsInRange
   )
 
-  return {
-    opening_balance: openingBalance,
-    closing_balance: closingBalance,
-    rows,
-  }
+  const returns = getStatementReturns(d, { barnId, from: fromD, to: toD })
+  return addReturnsToStatement({ opening_balance: openingBalance, closing_balance: closingBalance, rows }, returns, { from: fromD, to: toD })
 }
 
 // ----- Client billing cycles -----
@@ -3828,10 +3838,9 @@ export function getAccountStatementForCycle(cycleId) {
   const fromLabel = normalizeStmtDate(cycle.started_at) || cycle.started_at
   const toLabel = cycle.ended_at ? normalizeStmtDate(cycle.ended_at) || cycle.ended_at : 'مفتوحة'
 
+  const returns = getStatementReturns(d, { clientId: cycle.client_id })
   return {
-    opening_balance: opening,
-    closing_balance: closingBalance,
-    rows,
+    ...addReturnsToStatement({ opening_balance: opening, closing_balance: closingBalance, rows }, returns, { from: normalizeStmtDate(cycle.started_at), to: normalizeStmtDate(cycle.ended_at), openingIncludesNetInvoices: false }),
     cycle: {
       id: cycle.id,
       client_id: cycle.client_id,
@@ -3970,10 +3979,9 @@ export function getAccountStatementForBarnCycle(cycleId) {
   const fromLabel = normalizeStmtDate(cycle.started_at) || cycle.started_at
   const toLabel = cycle.ended_at ? normalizeStmtDate(cycle.ended_at) || cycle.ended_at : 'مفتوحة'
 
+  const returns = getStatementReturns(d, { barnId: cycle.barn_id })
   return {
-    opening_balance: opening,
-    closing_balance: closingBalance,
-    rows,
+    ...addReturnsToStatement({ opening_balance: opening, closing_balance: closingBalance, rows }, returns, { from: normalizeStmtDate(cycle.started_at), to: normalizeStmtDate(cycle.ended_at), openingIncludesNetInvoices: false }),
     cycle: {
       id: cycle.id,
       barn_id: cycle.barn_id,

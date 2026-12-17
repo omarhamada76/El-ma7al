@@ -104,6 +104,8 @@ export default function AccountStatementTable({
         >
           {rows.map((row, i) => {
             const isInv = row.type === 'invoice'
+            const isReturn = row.type === 'return'
+            const isTransfer = row.type === 'debt_reallocation_in' || row.type === 'debt_reallocation_out'
             const isDeferredLikePayment =
               !isInv &&
               (row.payment_method === 'deferred' ||
@@ -116,7 +118,7 @@ export default function AccountStatementTable({
               row.direction === 'debit'
                 ? 'text-red-700 dark:text-red-300 font-medium'
                 : 'text-emerald-700 dark:text-emerald-400 font-medium'
-            const rowBg = isInv ? 'bg-red-500/[0.05]' : 'bg-green-500/[0.05]'
+            const rowBg = isReturn ? 'bg-sky-500/[0.05]' : isTransfer ? 'bg-violet-500/[0.05]' : isInv ? 'bg-red-500/[0.05]' : 'bg-green-500/[0.05]'
             const trClass = cn(
               'hover:brightness-[0.98] transition-all duration-200',
               rowBg
@@ -128,7 +130,11 @@ export default function AccountStatementTable({
                   ? `pay-${row.payment_id}-${i}`
                   : `row-${row.id}-${i}`
 
-            const typeBadge = isInv ? (
+            const typeBadge = isTransfer ? (
+              <span className={cn(badgeBase, 'bg-violet-600 text-white')}>{row.type === 'debt_reallocation_in' ? 'إحلال وارد' : 'إحلال صادر'}</span>
+            ) : isReturn ? (
+              <span className={cn(badgeBase, 'bg-sky-700 text-white')}>مرتجع</span>
+            ) : isInv ? (
               <span className={cn(badgeBase, 'bg-amber-500 text-white')}>فاتورة</span>
             ) : isDeferredLikePayment ? (
               <span className={cn(badgeBase, 'bg-slate-500 text-white')}>آجل</span>
@@ -206,7 +212,7 @@ export default function AccountStatementTable({
                       amtCls
                     )}
                   >
-                    {formatCurrency(row.amount)}
+                    {formatCurrency(row.amount, 4)}
                   </td>
                   <td className={cn(tdPad, 'font-medium whitespace-nowrap align-top tabular-nums', rbCls)}>
                     {formatStatementRunningBalanceText(row.running_balance)}
@@ -237,14 +243,21 @@ export default function AccountStatementTable({
                     >
                       عرض الفاتورة
                     </Link>
-                  ) : isInv ? (
+                  ) : isReturn && row.invoice_id != null ? (
+                    <Link
+                      to={`/invoices/${row.invoice_id}`}
+                      className="text-xs sm:text-sm text-primary-600 dark:text-primary-400 hover:underline"
+                    >
+                      {row.description}
+                    </Link>
+                  ) : isInv || isTransfer || isReturn ? (
                     <div className="text-xs sm:text-sm leading-snug text-gray-900 dark:text-gray-100 break-words">
                       {row.description?.trim() ? row.description : '—'}
                     </div>
                   ) : (
                     <div className="space-y-0.5">
                       <div className="text-xs sm:text-sm leading-snug text-gray-900 dark:text-gray-100">
-                        {isDeferredLikePayment ? 'آجل' : 'سداد'} {formatCurrency(row.amount)}
+                        {isDeferredLikePayment ? 'آجل' : 'سداد'} {formatCurrency(row.amount, 4)}
                       </div>
                       <div className="text-xs text-gray-500 dark:text-gray-400">
                         {formatStatementPaymentMethod(row.payment_method)}
@@ -260,10 +273,10 @@ export default function AccountStatementTable({
                   {cellUnitPrice(row.unit_price)}
                 </td>
                 <td className={cn(tdPad, 'whitespace-nowrap align-top tabular-nums', amtCls)}>
-                  {formatCurrency(row.amount)}
+                  {formatCurrency(isReturn && row.direction === 'credit' ? -row.amount : row.amount, 4)}
                 </td>
                 <td className={cn(tdPad, 'whitespace-nowrap align-top tabular-nums', isInv ? amtCls : '')}>
-                  {isInv ? formatCurrency(row.amount) : '—'}
+                  {isInv ? formatCurrency(row.amount, 4) : '—'}
                 </td>
                 <td className={cn(tdPad, 'font-medium whitespace-nowrap align-top tabular-nums', rbCls)}>
                   {formatStatementRunningBalanceText(row.running_balance)}
